@@ -47,6 +47,13 @@ PROBLEMS_DIR = BENCH_DIR / "problems"
 FIXTURES_DIR = BENCH_DIR / "fixtures"
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 
+sys.path.insert(0, str(SCRIPTS_DIR))
+from review_loop.common import setup_stdio  # noqa: E402
+
+# Windows 默认控制台是 cp1252（英文系统），直接 print 中文表头会
+# UnicodeEncodeError 崩在自检输出上；统一改 UTF-8，失败静默。
+setup_stdio()
+
 VERSION = "1.0"
 DIMENSION_MAX = {
     "deliverables": 25.0,
