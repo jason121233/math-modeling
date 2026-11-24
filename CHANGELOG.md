@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.1 (2026-11-24)
+
+- **fix(sync)**: 技能同步只规范化已知文本资产的行尾，PNG、字体和其他二进制文件改为逐字节复制，避免 UTF-8 解码/再编码破坏文件；新增二进制复制与变更检测回归测试。
+- **fix(sync)**: 启动时恢复上次崩溃留下的 `.ultramath-previous`，即使新包随后未通过暂存审计，也不会让旧技能目录消失；退役目录清理异常改为记录失败而不是让宿主启动崩溃。
+- **fix(bench)**: 补齐被 `.gitignore` 误排除的 minimal-ok / typical-defect 求解代码、冻结数字、图片与编译日志，并为夹具增加显式入库规则。干净仓库自检由失败（53.0 vs 0.0）恢复为 100.0 vs 26.9。
+- **fix(contract)**: 宿主契约检查不再漏掉本插件自身的 `Config`，会实际导入入口并校验配置；同时支持 npm 全局安装时的 `@deepseek-ai/dsh/node_modules` 嵌套依赖树，不再被外层同名 scope 误导。
+- **fix(pack)**: npm 发布包排除 `__pycache__`、`.pyc` 与 `.pytest_cache`，`validate-package.mjs --pack` 新增缓存泄露阻断；实际发布包由 108 个文件降为 106 个源码资产。
+- **ci**: push/PR 同时覆盖 `master` 与 `main`；Python 测试和 APMCM 自检不再允许静默跳过；新增 `real-dsh` 任务，在 DSH 0.2.2-rc.5 / Node 24 上真实安装插件、校验 187 项宿主契约、启动 Web 并检查技能同步与 HTTP 响应。
+- **docs**: 安装地址改为本地路径与当前私有 Gitee 仓库；明确 `--dump-config` 不执行 `apply`；删除“尚无 Python 测试”的过期说明，同步真实验证版本和基准分。
+- **test**: JS 单测 40 → 43；真实 DSH Web 启动、认证页面 200、技能入口/模型库/模板/检查脚本同步均已实测。
+
 ## 0.7.0（未发布）
 
 - **breaking(presets)**: 预设不再复制到 `~/.dsh/.agent-presets/`（DSH 已不读该目录）。5 个预设改由 `cordis.patch.yml` 中 `name: '@deepseek-ai/dsh-agent-preset'` 的声明行提供，DSH 启动时直接注册；声明行任一子行非法会导致整组预设注册失败。升级后旧 `.agent-presets/` 残留可删。

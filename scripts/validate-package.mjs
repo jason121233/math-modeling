@@ -1214,13 +1214,15 @@ function runNpmPack() {
   return { ok: true, stdout: fallback.stdout, how: "shell:true（ComSpec）" };
 }
 
+const GENERATED_CACHE_RE = /(^|\/)(__pycache__|\.pytest_cache)(\/|$)|\.py[cod]$/;
+
 // 按 package.json.files 自算打包清单（npm 不可用时的离线兜底）。glob 语义与 files 校验一致：
 // 目录条目、`dir/**`、`*.ext`、`**/*.ext`；node_modules/.git/dist 与 *.tgz 由 walkFiles 跳过。
 function computePackManifest() {
   const entries = (Array.isArray(pkg.files) ? pkg.files : [])
     .filter((entry) => typeof entry === "string" && entry.trim())
     .map((entry) => entry.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, ""));
-  const files = walkFiles(ROOT).filter((file) => file === "package.json" || coveredBy(entries, file));
+  const files = walkFiles(ROOT).filter((file) => (file === "package.json" || coveredBy(entries, file)) && !GENERATED_CACHE_RE.test(file));
   return files.sort();
 }
 
@@ -1259,11 +1261,12 @@ function checkPackedFiles(packedFiles) {
 
   const leaked = packedFiles.filter(
     (file) =>
+      GENERATED_CACHE_RE.test(file) ||
       /^scripts\/tests\//.test(file) ||
       /\.test\.mjs$/.test(file) ||
       (/^benchmarks\//.test(file) && file !== "benchmarks/manifest.json"),
   );
-  if (leaked.length) problems.push(`打包泄露测试/基准：${leaked.slice(0, 5).join(", ")}`);
+  if (leaked.length) problems.push(`打包泄露测试/基准/Python缓存：${leaked.slice(0, 5).join(", ")}`);
   return { problems, libraryCount, presetCount };
 }
 

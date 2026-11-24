@@ -65,8 +65,15 @@ function locateHostModules() {
     for (const entry of readdirSafe(profiles)) candidates.push(join(profiles, entry, "node_modules"));
   }
   for (const candidate of candidates) {
-    for (const path of [candidate, join(candidate, "node_modules"), join(candidate, "dsh", "node_modules")]) {
-      if (existsSync(join(path, "@deepseek-ai"))) return path;
+    for (const path of [
+      candidate,
+      join(candidate, "node_modules"),
+      join(candidate, "dsh", "node_modules"),
+      join(candidate, "@deepseek-ai", "dsh", "node_modules"),
+    ]) {
+      // 只看到 @deepseek-ai/dsh 外壳还不够；全局 npm 安装把其余插件嵌套在
+      // @deepseek-ai/dsh/node_modules。必须确认核心契约包也在同一棵树里。
+      if (existsSync(join(path, "@deepseek-ai", "dsh-agent-preset"))) return path;
     }
   }
   return null;
@@ -174,10 +181,20 @@ if (modsRoot === null) {
     if (name.startsWith("cordis:")) {
       pass(label + ": " + name + "（内建）");
     } else if (name === SELF_NAME) {
-      // 本插件自己：宿主树里当然没有，改为校验本包 package.json 的装载契约。
+      // 本插件自己：宿主树里当然没有，改为校验本包的装载契约与真实 Config schema。
       const problems = checkSelfPackage();
       if (problems.length === 0) pass(label + ": " + name + "（本包，main/bundle.patch 齐备）");
       else for (const problem of problems) fail(label + ": " + problem);
+      try {
+        const mod = await import(pathToFileURL(join(REPO_ROOT, "lib", "index.js")).href);
+        if (typeof mod.Config !== "function") fail(label + ": 本包未导出 Config schema");
+        else {
+          mod.Config(row.config ?? {});
+          pass(label + ": 本包 config 通过 Config schema 校验");
+        }
+      } catch (error) {
+        fail(label + ": 本包入口/config 校验失败：" + (error instanceof Error ? error.message : String(error)));
+      }
     } else if (name.startsWith("./") || name.startsWith("../")) {
       const target = resolve(patchFile, "..", name);
       if (existsSync(target)) pass(label + ": " + name + "（相对路径存在）");

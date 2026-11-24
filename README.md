@@ -21,16 +21,16 @@
 
 ## 安装
 
-从 GitHub 安装（推荐）：
-
-```powershell
-dsh plugin --profile web add github:Andiii208/dsh-ultramath
-```
-
-本地开发安装（把路径换成你的仓库目录）：
+本地路径安装（已在 DSH 0.2.2-rc.5 实测，把路径换成你的仓库目录）：
 
 ```powershell
 dsh plugin --profile web add C:\Users\you\Documents\dsh-ultramath
+```
+
+私有 Gitee 仓库安装（本机须先配置好该仓库的 SSH 访问权限）：
+
+```powershell
+dsh plugin --profile web add git+ssh://git@gitee.com/james-w/dsh-ultramath.git
 ```
 
 安装后确认注入行（Windows 用 `Select-String`）：
@@ -39,7 +39,7 @@ dsh plugin --profile web add C:\Users\you\Documents\dsh-ultramath
 dsh --profile web --dump-config | Select-String ultramath
 ```
 
-应能看到 6 行：1 行 `id: ultramath`（插件本体），5 行 `id: preset-ultramath*`（预设声明）。
+应能看到 6 行：1 行 `id: ultramath`（插件本体），5 行 `id: preset-ultramath*`（预设声明）。`--dump-config` 只展开配置，不执行插件 `apply`；技能是否同步必须以真实启动后的文件与日志为准。
 
 首次安装后请重启 DSH，并**新建会话**让预设加载。重启后确认技能已落盘：
 
@@ -177,7 +177,7 @@ python scripts/bench_apmcm.py --self-test         # 合规样例 vs 缺陷样例
 python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评测.md
 ```
 
-评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。当前基线：合规样例 **100.0**，缺陷样例 **22.9**（断言要求合规 ≥60 且分差 ≥20）。
+评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。当前干净仓库基线：合规样例 **100.0**，缺陷样例 **26.9**（断言要求合规 ≥60 且分差 ≥20）。
 
 语料缺口不掩饰，逐条记在 `benchmarks/apmcm/MISSING.md`（部分附件在微云、获奖论文只有节选、奖项等级不可考）。评测器测的是结构、数字、可复现性与门禁噪声，**不判断模型对不对**。
 
@@ -187,7 +187,7 @@ python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评
 - **无 matplotlib 或中文字体**：图表可能缺字或降级；`check_figures.py` 会报问题。插件运行时走字体降级链，不随包分发 fonts。
 - **无网络**：插件自身不联网，模型库与模板都在本地；但 agent 调用模型 API 仍需网络。
 - **Windows**：脚本以 PowerShell 为主，不支持 bash 语法；请用 `pwsh`。含中文路径的拷贝由插件逐文件实现，但仍建议路径不含特殊符号。
-- **DSH 版本**：要求 DSH ≥ 0.2.2（`dsh.plugin.json` 的 `engines.dsh`），需支持 bundle patch 与 `@deepseek-ai/dsh-agent-preset` 声明行；本仓库在 0.2.2-rc.3 上验证。
+- **DSH 版本**：要求 DSH ≥ 0.2.2（`dsh.plugin.json` 的 `engines.dsh`），需支持 bundle patch 与 `@deepseek-ai/dsh-agent-preset` 声明行；0.7.1 已在真实 DSH 0.2.2-rc.5 / Node 24 上完成本地安装、宿主 schema 校验、Web 启动与技能同步验证。
 - **单会话单角色**：预设创建时加载，中途不能切换。
 - **不判断选题对错**：Phase 0 只做拆解与检查，不替你保证题目可做。
 
@@ -277,13 +277,14 @@ node scripts/test-lib.mjs
 node scripts/check-host-contract.mjs --host C:\path\to\dsh\node_modules
 ```
 
-Python 侧（目录存在时）：
+Python 单测与基准自检（两者都是 CI 必跑项，目录或夹具缺失会直接失败）：
 
 ```powershell
 python -m unittest discover -s scripts/tests -v
+python scripts/bench_apmcm.py --self-test
 ```
 
-当前基线尚未包含 `scripts/tests/`；CI 检测到该目录才执行，缺失时给出告警而不是假装通过。
+CI 的 `real-dsh` 任务还会安装 DSH 0.2.2-rc.5，校验真实宿主插件树，并执行一次 `dsh web` 启动烟雾测试，检查技能落盘与 Web 200 响应。
 
 发布前另需：
 

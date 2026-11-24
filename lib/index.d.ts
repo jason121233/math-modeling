@@ -37,7 +37,7 @@ export function validateSkillMarkdown(text: string): string[];
 /** 递归删除目录树 / 单个文件（force 语义；替代 rmSync(recursive)）。 */
 export function removeTree(path: string): void;
 
-/** 复制单个文件并保留 mtime（行尾规范化为 LF）。 */
+/** 复制文件并保留 mtime：已知文本统一 LF，二进制保持原始字节。 */
 export function copyFilePreserving(src: string, dest: string): void;
 
 /** 递归复制目录树（逐文件 + 保 mtime；替代 cpSync(recursive)）。 */

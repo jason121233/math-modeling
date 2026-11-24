@@ -179,7 +179,7 @@ export function buildPatch() {
   out.push("# dsh-ultramath bundle patch —— 由 scripts/build-cordis-patch.mjs 生成，请勿手改。");
   out.push("# 源：presets/_common/agent.cordis.yml + presets/<id>/{preset.yml,agent.cordis.yml}");
   out.push("# 重新生成：node scripts/build-cordis-patch.mjs（CI 用 --check 防漂移）");
-  out.push("# 安装：dsh plugin --profile web add github:Andiii208/dsh-ultramath");
+  out.push("# 安装：dsh plugin --profile web add <本地仓库路径或私有 Git 地址>");
   out.push("#");
   out.push("# 作用：");
   out.push("#   id=ultramath —— 插件 node 半侧（把技能树同步到 <DSH_HOME>/skills/ultramath/）。");

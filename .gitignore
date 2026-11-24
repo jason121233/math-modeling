@@ -23,3 +23,9 @@ __pycache__/
 
 # 例外：benchmarks/ 下的基准样例 PDF 需要入库（放在 *.pdf 之后才生效）
 !benchmarks/**/*.pdf
+
+# 自检夹具是测试输入，不是本地竞赛产物；必须随干净仓库一起分发。
+# 父目录与其内容都要显式恢复，否则 Git 不会进入被忽略的 求解/ 目录。
+!benchmarks/apmcm/fixtures/**/求解/
+!benchmarks/apmcm/fixtures/**/求解/**
+!benchmarks/apmcm/fixtures/**/*.log

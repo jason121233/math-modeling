@@ -1,0 +1,4 @@
+# Python 测试/运行缓存不得进入 npm 发布包。
+**/__pycache__/**
+**/*.py[cod]
+**/.pytest_cache/**

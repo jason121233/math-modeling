@@ -47,7 +47,7 @@ Get-ChildItem "$env:USERPROFILE\.dsh\skills\ultramath"
 
 - 目标目录不可写（沙箱只读 / ACL）：见第 5 条。
 - 包内缺审计必需文件：`SKILL.md`、`模型库/`、`templates/论文/论文.tex`、`scripts/check_latex_log.py`、`values/thresholds.json`。缺任一，`auditSkillTree` 拒绝落位，目标保持原状。
-- 手工改过 `~/.dsh/skills/ultramath` 并制造了锁/备份残留：删掉 `.ultramath-staging-*`、`.ultramath-previous`、`.ultramath.lock` 后重启（插件也会回收陈旧锁）。
+- 上次异常退出留下锁/备份：0.7.1 启动时会先取锁并恢复 `.ultramath-previous`，再校验新包；不要急着删除备份。只有确认所有 DSH 进程都已退出、且 `.ultramath.lock` 已陈旧时才手工清理锁；暂存目录可删。
 
 **注意**：这个目录是运行时写的，不要手改；要改内容请改包内源文件再重启。
 

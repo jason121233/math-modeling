@@ -13,8 +13,10 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -168,6 +170,31 @@ test("copyFilePreserving: CRLF 源写入目标后规范化为 LF", () => {
   writeFileSync(src, "line1\r\nline2\r\n");
   copyFilePreserving(src, dst);
   assert.equal(readFileSync(dst, "utf8"), "line1\nline2\n");
+});
+
+test("copyFilePreserving: PNG 等二进制资产逐字节一致", () => {
+  const root = workspace();
+  const src = join(root, "像素.png");
+  const dst = join(root, "副本.png");
+  const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0x80, 0xc3, 0x28]);
+  writeFileSync(src, bytes);
+  copyFilePreserving(src, dst);
+  assert.deepEqual(readFileSync(dst), bytes, "二进制不能被 UTF-8 解码/再编码破坏");
+});
+
+test("treeIsCurrent: 二进制内容变化时判 false", () => {
+  const root = workspace();
+  const a = join(root, "a");
+  const b = join(root, "b");
+  mkdirSync(a, { recursive: true });
+  mkdirSync(b, { recursive: true });
+  const source = join(a, "图.png");
+  const target = join(b, "图.png");
+  writeFileSync(source, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff]));
+  copyFilePreserving(source, target);
+  assert.equal(treeIsCurrent(a, b), true);
+  writeFileSync(target, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xfe]));
+  assert.equal(treeIsCurrent(a, b), false);
 });
 
 test("treeIsCurrent: 同内容不同行尾视为一致", () => {
@@ -337,6 +364,22 @@ test("syncSkillTrees: 暂存校验失败时目标目录保持原状（不落半�
   assert.match(result.failed[0].error, /check_latex_log\.py/);
   assert.deepEqual(readdirSync(join(skills, "ultramath", "scripts")).sort(), before, "目标脚本集合不应变化");
   assert.equal(readFileSync(join(skills, "ultramath", "values", "thresholds.json"), "utf8"), '{"version":"0.7.0"}\n');
+});
+
+test("syncSkillTrees: 崩溃留下的 previous 在新包损坏时也会先恢复", () => {
+  const root = workspace();
+  const source = join(root, "source");
+  const targetRoot = join(root, "target");
+  makeSource(source);
+  assert.equal(syncSkillTrees(source, targetRoot).synced.length, 1);
+  const target = join(targetRoot, "ultramath");
+  const backup = join(targetRoot, ".ultramath-previous");
+  renameSync(target, backup); // 模拟 target → backup 后进程崩溃。
+  unlinkSync(join(source, "scripts", "check_latex_log.py"));
+  const result = syncSkillTrees(source, targetRoot);
+  assert.equal(result.failed.length, 1, "损坏的新包仍应被暂存审计拒绝");
+  assert.equal(existsSync(join(target, "SKILL.md")), true, "旧版本必须恢复，不能消失");
+  assert.equal(existsSync(backup), false);
 });
 
 test("syncSkillTrees: 退役技能目录被清理，当前技能目录不动", () => {

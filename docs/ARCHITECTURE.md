@@ -103,6 +103,8 @@ scripts/review_loop/ ──────────┘
 - 源目录：`skills/模型库`、`templates`、`values` 按 basename 落位；`scripts/` 只取顶层 `check_*.py` 与 `review_loop/`。
 - 落位前校验（`auditSkillTree`）：`SKILL.md` frontmatter 与必要章节、`模型库/`、`templates/论文/论文.tex`、`scripts/check_latex_log.py`、`values/thresholds.json`。校验失败时**目标保持原状**，不会留下半成品。
 - 幂等：内容一致则跳过（`treeIsCurrent`），不重复写盘。
+- 文件类型：只对扩展名明确的文本资产统一 LF 行尾；PNG、字体等二进制按原始字节复制和比较，不能经过 UTF-8 解码。
+- 崩溃恢复：启动先检查 `.ultramath-previous`。目标目录缺失时先恢复旧版本，目标已完整落位时清理旧备份；该步骤发生在新包暂存审计之前，因此新包损坏也不会让旧技能消失。
 - 并发：`<skills>/.ultramath.lock` 加锁；进程崩溃留下的陈旧锁会被回收；多 profile 共用 `~/.dsh/skills` 时串行执行。
 - 目标目录 `~/.dsh/skills/ultramath` 由 DSH 的 skill-filesystem 从 `~/.dsh/skills` 用户根发现。**不要手改**，下次启动会被覆盖。
 - 配置：`enabled`（默认 true）、`skillRoot`（默认空 → `~/.dsh/skills`）、`announceToAgent`（默认 false；开启后注入 ≤120 token 提示，仅在同步成功后注入）。
