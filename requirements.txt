@@ -1,0 +1,19 @@
+# dsh-ultramath 确定性审稿脚本的 Python 依赖（仅 check_*.py / review_loop / calibrate 需要）
+#
+# 安装:
+#   python -m pip install -r requirements.txt
+#
+# 无网/离线环境:
+#   - scripts/check_figures.py 缺 Pillow/numpy 时输出 {"status": "skipped"} 并以
+#     退出码 3 结束，**不算通过**；只做 LaTeX/文本类检查时可以不装。
+#   - scripts/calibrate.py 的 --collect 需要 PDF 文本提取后端（PyMuPDF 可用即可）；
+#     缺后端时 Phase 1 跳过（退出码 3），--compare 仍可离线使用。
+#   - 其余脚本（check_ai_taste / check_latex_log / review_loop/*）只依赖标准库。
+#   - 内网可先在有网机器上 `pip download -r requirements.txt -d wheelhouse`，
+#     离线机器再 `pip install --no-index --find-links wheelhouse -r requirements.txt`。
+#   - 若只能拿到单个 wheel，可 `pip install --target <供应商目录>`，再设
+#     PYTHONPATH 指向该目录（插件本身不依赖全局安装）。
+
+PyMuPDF>=1.23      # calibrate.py 的 PDF 文本提取（import fitz）；可用 pdfplumber/PyPDF2 替代
+Pillow>=9.0        # 仅 check_figures 需要：读取 PNG 尺寸 / DPI / 背景采样
+numpy>=1.24        # 仅 check_figures 需要：像素统计与分位数

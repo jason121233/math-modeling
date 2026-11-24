@@ -1,0 +1,25 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.tgz
+
+# 编辑器 / 系统
+.DS_Store
+
+# 日志与 sourcemap
+*.log
+lib/*.js.map
+
+# 本地协作数据
+.agent-teams/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 竞赛工作区与论文产物：运行时生成，不随仓库分发
+求解/
+*.pdf
+
+# 例外：benchmarks/ 下的基准样例 PDF 需要入库（放在 *.pdf 之后才生效）
+!benchmarks/**/*.pdf

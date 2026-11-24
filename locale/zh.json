@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "UltraMath 数学建模工作流",
+    "description": "面向数学建模竞赛（APMCM/CUMCM/MCM）的 DSH 端到端工作流：主控、数学家、工程师、作家、审稿人五个协作预设，按 Phase 0–4 推进，配套领域模型库、LaTeX 论文模板与确定性审稿门禁。用法：新建会话，在预设选择器里选 UltraMath 或单个角色，然后贴赛题，或直接说明要建模、推导、编码、写作还是评审。需要 Node 22+ 与支持 bundle patch、agent preset 的 DSH；首次启动把技能同步到 ~/.dsh/skills/ultramath；Windows 下的命令在 pwsh 中运行，不含 bash。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

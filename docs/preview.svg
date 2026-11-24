@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
+  <defs>
+    <linearGradient id="um-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563EB"/>
+      <stop offset="1" stop-color="#0EA5E9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 5 presets -->
+  <rect x="32" y="130" width="40" height="40" rx="9" fill="url(#um-grad)" stroke="#2563EB" stroke-width="2"/>
+  <path d="M18.5 9H7.5L13 18L7.5 27H18.5" transform="translate(39 132)" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="82" y="130" width="40" height="40" rx="9" fill="#2563EB" fill-opacity="0.10" stroke="#2563EB" stroke-width="2"/>
+  <circle cx="102" cy="150" r="3" fill="#0EA5E9"/>
+  <rect x="132" y="130" width="40" height="40" rx="9" fill="#2563EB" fill-opacity="0.10" stroke="#2563EB" stroke-width="2"/>
+  <circle cx="152" cy="150" r="3" fill="#0EA5E9"/>
+  <rect x="182" y="130" width="40" height="40" rx="9" fill="#2563EB" fill-opacity="0.10" stroke="#2563EB" stroke-width="2"/>
+  <circle cx="202" cy="150" r="3" fill="#0EA5E9"/>
+  <rect x="232" y="130" width="40" height="40" rx="9" fill="#2563EB" fill-opacity="0.10" stroke="#2563EB" stroke-width="2"/>
+  <circle cx="252" cy="150" r="3" fill="#0EA5E9"/>
+
+  <!-- presets feed a session -->
+  <path d="M276 150H291" stroke="#94A3B8" stroke-width="2" stroke-linecap="round"/>
+  <path d="M291 145L299 150L291 155Z" fill="#94A3B8"/>
+
+  <!-- session bubble -->
+  <path d="M314 118H378A14 14 0 0 1 392 132V168A14 14 0 0 1 378 182H334L316 196V182H314A14 14 0 0 1 300 168V132A14 14 0 0 1 314 118Z" fill="#0EA5E9" fill-opacity="0.10" stroke="#0EA5E9" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M18.5 9H7.5L13 18L7.5 27H18.5" transform="translate(320 114) scale(2)" fill="none" stroke="url(#um-grad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- session syncs into the skill directory -->
+  <path d="M398 158L468 161" stroke="#94A3B8" stroke-width="2" stroke-linecap="round"/>
+  <path d="M468 156L476 161L468 166Z" fill="#94A3B8"/>
+
+  <!-- skills directory (stack hint) -->
+  <path d="M500 134H522L530 144H590A10 10 0 0 1 600 154V204A10 10 0 0 1 590 214H500A10 10 0 0 1 490 204V144A10 10 0 0 1 500 134Z" fill="#2563EB" fill-opacity="0.05" stroke="#2563EB" stroke-width="2" stroke-opacity="0.35" stroke-linejoin="round"/>
+  <path d="M490 124H512L520 134H580A10 10 0 0 1 590 144V194A10 10 0 0 1 580 204H490A10 10 0 0 1 480 194V134A10 10 0 0 1 490 124Z" fill="#2563EB" fill-opacity="0.10" stroke="#2563EB" stroke-width="2.4" stroke-linejoin="round"/>
+  <rect x="502" y="146" width="56" height="8" rx="4" fill="#64748B" fill-opacity="0.55"/>
+  <rect x="502" y="160" width="56" height="8" rx="4" fill="#64748B" fill-opacity="0.55"/>
+  <rect x="502" y="174" width="56" height="8" rx="4" fill="#64748B" fill-opacity="0.55"/>
+
+  <!-- synced marker -->
+  <circle cx="588" cy="194" r="12" fill="url(#um-grad)"/>
+  <path d="M582.5 194L586.5 198L593.5 190.5" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

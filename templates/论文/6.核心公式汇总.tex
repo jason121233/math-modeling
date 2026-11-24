@@ -1,0 +1,25 @@
+% ===== 核心公式汇总与建模思路回顾 =====
+% ⚠️ 必写：汇总所有核心公式 + 串讲建模思路
+% 位置：\section{模型的建立与求解} 之后、\section{模型检验} 之前；计入正文 ≤ 30 页限制
+% 评分维度：建模能力（公式是否成体系）、写作规范（能否一眼看清全篇骨架）
+\section{核心公式汇总与建模思路回顾}
+
+\subsection{问题1核心公式}
+\begin{enumerate}[label=(\arabic*),leftmargin=3em]
+  \item 目标函数：$\displaystyle \min Z = \sum_{i=1}^{n} c_i x_i$，见\cref{eq:obj}；
+  \item 资源与非负约束：$\displaystyle \sum_{i=1}^{n} a_i x_i \le b,\ x_i \ge 0$，见\cref{eq:constr}；
+  \item 迭代求解格式：$\displaystyle x_i^{(k+1)} = x_i^{(k)} - \alpha\,\frac{\partial Z}{\partial x_i}$，见\cref{eq:lr}。
+  % 按推导顺序列出全部核心公式，每条附一句话说明它在建模中的角色
+\end{enumerate}
+
+\subsection{问题2核心公式}
+% 与 5.2 的推导顺序保持一致；公式较多时只列核心式，其余注明"见式(...)"
+\begin{enumerate}[label=(\arabic*),leftmargin=3em]
+  \item ……（例：目标函数、约束条件、求解迭代式各一条）
+\end{enumerate}
+
+\subsection{建模思路回顾}
+针对问题1，首先以\cref{eq:obj}刻画成本最小化目标，以\cref{eq:constr}描述资源与
+非负约束，再按\cref{eq:lr}迭代求解；针对问题2，在问题1模型的基础上引入……机制，
+最后通过……完成全部问题的求解。
+% 3-5 句串讲完整链路：问题1怎么建模 → 怎么解 → 问题2如何在其上扩展 → 结论落在哪个指标

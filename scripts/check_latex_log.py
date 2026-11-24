@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""LaTeX 编译日志硬错误门禁。
+
+用法::
+
+    python scripts/check_latex_log.py 论文.log [--expect 0] [--json]
+
+统计三类信号:
+1. ``errors``：以 ``!`` 开头的错误行（LaTeX 硬错误的真实标志，而不是 grep "Error"）；
+2. ``undefined_references``：``LaTeX Warning: Reference ... undefined``（含跨行折行）；
+3. ``missing_characters``：``Missing character``（字体缺字）。
+
+``--expect N`` 规定错误行数必须恰好为 N（默认取 values/thresholds.json 的
+``compile.maxErrorLines``，即 0），不等则退出码 1。
+
+退出码: 0 通过 / 1 不通过（错误行数 != expect）/ 2 输入或环境错误。
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from review_loop.common import (  # noqa: E402
+    EXIT_FAIL,
+    EXIT_INPUT,
+    EXIT_OK,
+    get_threshold,
+    load_thresholds,
+    print_json,
+    read_text,
+    setup_stdio,
+)
+
+setup_stdio()
+
+_ERROR_LINE = re.compile(r"(?m)^!")
+_UNDEFINED_REFERENCE = "LaTeX Warning: Reference"
+_MISSING_CHARACTER = "Missing character"
+_ANY_WARNING = re.compile(r"(?m)^LaTeX Warning:")
+_OVERFULL = re.compile(r"(?m)^Overfull \\hbox")
+
+
+def count_undefined_references(lines: list[str]) -> int:
+    """统计未定义引用警告数（日志会在 79 列折行，这里合并后续两行再判定）。"""
+    count = 0
+    for index, line in enumerate(lines):
+        if _UNDEFINED_REFERENCE not in line:
+            continue
+        joined = " ".join(lines[index : index + 3])
+        if "undefined" in joined:
+            count += 1
+    return count
+
+
+def analyze_log(text: str) -> dict[str, int]:
+    """统计日志中的硬错误/未定义引用/缺字/警告/溢出盒数量。"""
+    lines = text.splitlines()
+    return {
+        "errors": len(_ERROR_LINE.findall(text)),
+        "undefined_references": count_undefined_references(lines),
+        "missing_characters": text.count(_MISSING_CHARACTER),
+        "warnings": len(_ANY_WARNING.findall(text)),
+        "overfull": len(_OVERFULL.findall(text)),
+    }
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="LaTeX 日志硬错误门禁（统计 ^! 错误行、未定义引用、缺字）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "示例: python scripts/check_latex_log.py 论文/论文.log --expect 0 --json\n"
+            "退出码: 0 通过 / 1 错误行数 != --expect / 2 输入或环境错误。"
+        ),
+    )
+    parser.add_argument("log", help="LaTeX 日志文件（通常为 论文.log）")
+    parser.add_argument(
+        "--expect",
+        type=int,
+        default=None,
+        metavar="N",
+        help="期望的错误行数（默认取 thresholds compile.maxErrorLines，即 0）",
+    )
+    parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
+    parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+    return parser
+
+
+def main() -> None:
+    """CLI 入口。"""
+    args = _build_parser().parse_args()
+    log_path = Path(args.log)
+    if not log_path.is_file():
+        payload = {"file": str(log_path), "error": "日志文件不存在"}
+        if args.json:
+            print_json(payload)
+        else:
+            print(f"[FAIL] 日志文件不存在: {log_path}")
+        sys.exit(EXIT_INPUT)
+
+    try:
+        text = read_text(log_path)
+    except OSError as error:
+        payload = {"file": str(log_path), "error": f"无法读取: {error}"}
+        if args.json:
+            print_json(payload)
+        else:
+            print(f"[FAIL] 无法读取日志: {error}")
+        sys.exit(EXIT_INPUT)
+
+    expected = args.expect
+    if expected is None:
+        expected = int(get_threshold(load_thresholds(args.thresholds), "compile", "maxErrorLines", 0))
+    counts = analyze_log(text)
+    passed = counts["errors"] == expected
+    result = {
+        "file": str(log_path),
+        **counts,
+        "expected_errors": expected,
+        "passed": passed,
+    }
+
+    if args.json:
+        print_json(result)
+    else:
+        print(f"LaTeX 日志: {log_path}")
+        print(f"  错误行(^!): {counts['errors']}（期望 {expected}）")
+        print(f"  未定义引用: {counts['undefined_references']}")
+        print(f"  缺字(Missing character): {counts['missing_characters']}")
+        print(f"  其他警告: {counts['warnings']}；Overfull hbox: {counts['overfull']}")
+        print("[PASS] 编译日志通过" if passed else "[FAIL] 编译日志未通过")
+    sys.exit(EXIT_OK if passed else EXIT_FAIL)
+
+
+if __name__ == "__main__":
+    main()

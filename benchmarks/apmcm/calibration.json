@@ -1,0 +1,227 @@
+{
+  "$comment": "获奖论文参考分（人工初评）。没有官方分数可用：APMCM 组委会《参赛手册》只选登优秀论文，全文不含任何奖项等级或分数（已核：手册 439 页内 '一等奖'/'特等奖'/'获奖' 命中 0），因此本文件的分数是基准制定者按 rubric.json A 席位口径读原文后的评级，不是官方成绩。用途是给 scripts/calibrate.py 提供 reference，衡量机器盲评与人工的偏差。",
+  "version": "1.0.0",
+  "updated": "2026-11-24",
+  "seat": "A",
+  "seat_note": "统一按 A 席位权重折算（summary 0.25 / modeling 0.25 / results 0.20 / writing 0.15 / completeness 0.15），以便跨论文可比；B/C 席位分数不在此文件。",
+  "weights": {
+    "summary": 0.25,
+    "modeling": 0.25,
+    "results": 0.2,
+    "writing": 0.15,
+    "completeness": 0.15
+  },
+  "source_of_papers": "https://github.com/124-creator/apmcm-outstanding-papers-research（PDF 抽自 APMCM 组委会《亚太地区大学生数学建模竞赛参赛手册》439 页，见 benchmarks/apmcm/MISSING.md 的权威来源核实记录）",
+  "caveat": [
+    "所有 PDF 均为手册节选（如 2024B 止于 Page 28 of 72），不是全文；缺页会低估 completeness/writing，故 11 篇参考分集中在 73–85，不宜当作绝对水平。",
+    "分数是 2026-11-24 一次人工评级，未做重测；若后续复评应更新 updated 字段并记录改动理由。",
+    "论文正文含组委会水印字符（'亚太地区大学生数学建模竞赛组委会' 重复串），文本抽取会被污染，机器评分时需过滤。"
+  ],
+  "scores": {
+    "2023A_apmcm2309364": 76.5,
+    "2023B_apmcm2307379": 78.7,
+    "2023C_apmcm2303763": 77.9,
+    "2024A_apmcm24200438": 80.3,
+    "2024B_apmcm24200636": 82.8,
+    "2024C_apmcm24200658": 73.1,
+    "2024D_apmcm24207218": 84.6,
+    "2025A_apmcm25302425": 84.4,
+    "2025B_apmcm25304268": 84.1,
+    "2025C_apmcm25301412": 84.8,
+    "2025D_apmcm25310840": 81.3
+  },
+  "papers": [
+    {
+      "id": "2023A_apmcm2309364",
+      "file": "benchmarks/apmcm/awards/2023A_apmcm2309364.pdf",
+      "year": 2023,
+      "problem": "A",
+      "team": "apmcm2309364",
+      "pages_in_excerpt": 40,
+      "subscores": {"summary": 72, "modeling": 80, "results": 80, "writing": 78, "completeness": 72},
+      "total": 76.5,
+      "basis": {
+        "summary": "摘要完整叙述 Hough 圆变换 + CNN + YOLOv4/VGG19 三套方法，但通篇无一个量化指标（识别率、误差、耗时均未给），达到 70 档'缺关键数字'，未到 85。",
+        "modeling": "针对苹果识别与质量估算分别建模，含改进 Hough、CNN 特征、YOLOv4+VGG19 检测；但三模型之间的选择依据只在正文叙述，未见对照实验。",
+        "results": "37 张图支撑可视化结果，正文 23 处误差类指标；敏感性分析仅一句话带过（'conduct sensitivity analysis on the model'），未给参数扰动范围。",
+        "writing": "章节完整、图表编号规范，但全文 0 张表格，全部信息压在 37 张图里，读者难以横向比较各模型精度。",
+        "completeness": "有附录但与代码无关（code 关键词命中 0），无依赖清单、无运行说明；按 rubric 计 70 档'交付单薄'。"
+      }
+    },
+    {
+      "id": "2023B_apmcm2307379",
+      "file": "benchmarks/apmcm/awards/2023B_apmcm2307379.pdf",
+      "year": 2023,
+      "problem": "B",
+      "team": "apmcm2307379",
+      "pages_in_excerpt": 23,
+      "subscores": {"summary": 78, "modeling": 82, "results": 84, "writing": 76, "completeness": 70},
+      "total": 78.7,
+      "basis": {
+        "summary": "摘要给出 89.84% / 93.75% 的区间重合度指标，方法—数字—结论结构清楚；但只覆盖前两问，后两问未交代。",
+        "modeling": "从物理守恒建立温度/风速方程并用 ANSYS Fluent 交叉验证，属机理建模的正当做法；假设部分较短，作物冠层阻力处理未展开。",
+        "results": "以自造指标 R（区间重合度）量化数学模型与 CFD 的一致性（0.5m 处 86.72%/98.36%），结果可复核，是本篇最强项。",
+        "writing": "正文可读，但图表标题多被抽成正文碎片，公式编号与符号表不完整。",
+        "completeness": "无敏感性分析章节（sensitivity 命中 0）、无模型评价/优缺点、无代码，按 rubric 仅 70。"
+      }
+    },
+    {
+      "id": "2023C_apmcm2303763",
+      "file": "benchmarks/apmcm/awards/2023C_apmcm2303763.pdf",
+      "year": 2023,
+      "problem": "C",
+      "team": "apmcm2303763",
+      "pages_in_excerpt": 27,
+      "subscores": {"summary": 74, "modeling": 80, "results": 80, "writing": 80, "completeness": 76},
+      "total": 77.9,
+      "basis": {
+        "summary": "摘要说清四问各自方法（多元回归、最优物种竞争模型等），但零个具体数字，仅给因素重要性排序。",
+        "modeling": "用 Lotka-Volterra 型竞争微分方程刻画新能源车与传统车市场，建模思路贴合题意；回归部分变量选择未做共线性检验。",
+        "results": "有多组拟合与情景预测，含稳健性讨论（'low sensitivity and strong robustness'）但无敏感性指标数值。",
+        "writing": "结构完整（含 XI 模型评价与优缺点），图表较多，编号体系（I/II/XI）与常规数字编号混用。",
+        "completeness": "有优缺点讨论与改进方向，缺代码与依赖；附录仅 1 处引用。"
+      }
+    },
+    {
+      "id": "2024A_apmcm24200438",
+      "file": "benchmarks/apmcm/awards/2024A_apmcm24200438.pdf",
+      "year": 2024,
+      "problem": "A",
+      "team": "apmcm24200438",
+      "pages_in_excerpt": 28,
+      "subscores": {"summary": 74, "modeling": 82, "results": 82, "writing": 84, "completeness": 82},
+      "total": 80.3,
+      "basis": {
+        "summary": "摘要按 Question 1/2/3/4 分段，方法链清楚（灰度直方图 → 分类 → 增强复原），但同样无量化指标，只有定性排序。",
+        "modeling": "物理退化模型 + 机器学习分类 + 复原增强，四问递进合理；'视觉退化排序'的依据是观察而非可检验准则。",
+        "results": "51 张图（0 表）展示复原前后对比，指标以视觉与若干度量为准；有独立 Sensitivity Validation 与 Robustness 两节。",
+        "writing": "目录与章节编号规范，Strengths and Weaknesses 分节，是本批里结构最接近模板要求的之一。",
+        "completeness": "四问全覆盖 + 灵敏度 + 稳健性 + 优缺点，缺代码与依赖清单。"
+      }
+    },
+    {
+      "id": "2024B_apmcm24200636",
+      "file": "benchmarks/apmcm/awards/2024B_apmcm24200636.pdf",
+      "year": 2024,
+      "problem": "B",
+      "team": "apmcm24200636",
+      "pages_in_excerpt": 28,
+      "subscores": {"summary": 84, "modeling": 84, "results": 84, "writing": 80, "completeness": 80},
+      "total": 82.8,
+      "basis": {
+        "summary": "摘要逐问给出最优尺寸（0.82m×0.92m×1.18m、1.26m×0.2m×0.5m 等）与算法（BFGS、单目标规划），数字密集、可核对。",
+        "modeling": "Navier-Stokes 气流 + 净化/加湿扩散方程 + 单目标规划，四问共用一套物理框架，建模层次清楚。",
+        "results": "每问给出最优形状尺寸并做稳健性检验（'Robustness testing showed minimal impact … under uneven pollutant distribution'）。",
+        "writing": "6.1/6.2/6.3 小节结构统一（建模-求解-小结），但图仅 8 张、表 1 张，结果多以文字给数。",
+        "completeness": "四问齐全 + 灵敏度，缺代码；附录 1 处，未见完整参数表。"
+      }
+    },
+    {
+      "id": "2024C_apmcm24200658",
+      "file": "benchmarks/apmcm/awards/2024C_apmcm24200658.pdf",
+      "year": 2024,
+      "problem": "C",
+      "team": "apmcm24200658",
+      "pages_in_excerpt": 31,
+      "subscores": {"summary": 70, "modeling": 74, "results": 76, "writing": 74, "completeness": 72},
+      "total": 73.1,
+      "basis": {
+        "summary": "摘要以'利用多元回归、时间序列、博弈论'概述，未给任何预测值或误差，属 rubric 70 档'缺关键数字'。",
+        "modeling": "时间序列 + 随机森林 + 混合预测 + 博弈论，方法覆盖面广但拼装感强，未见方法选择依据。",
+        "results": "有 China/US 宠物行业预测与情景分析，图 21 张；sensitivity 关键词命中 0，无稳健性检验。",
+        "writing": "章节编号混用罗马数字（I、II、VI），目录行混入正文，排版一致性弱于同批。",
+        "completeness": "四问均有作答，但缺灵敏度/稳健性与代码，附录仅 1 处。"
+      }
+    },
+    {
+      "id": "2024D_apmcm24207218",
+      "file": "benchmarks/apmcm/awards/2024D_apmcm24207218.pdf",
+      "year": 2024,
+      "problem": "D",
+      "team": "apmcm24207218",
+      "pages_in_excerpt": 76,
+      "subscores": {"summary": 88, "modeling": 86, "results": 84, "writing": 80, "completeness": 82},
+      "total": 84.6,
+      "basis": {
+        "summary": "摘要给出 AR(2) 需求区间 9000–10588、95% 区间 10004.46–11193.10、93.80%、74.24%/49.25% 等具体数字，三问方法—数字—结论齐全，是 11 篇里摘要信息密度最高的一篇。",
+        "modeling": "把 AR(2)、Iris 分类、推荐系统统一转成 QUBO，建模主线清晰且有转换推导；量子退火与经典解的等价性论证偏薄。",
+        "results": "21 张表 + 灵敏度/误差/稳定性三节分析（第 67 页起），结果颗粒度细；但图 0 张，全部依赖表格。",
+        "writing": "76 页节选，内容偏长、表格密集，可读性一般；章节层级清楚。",
+        "completeness": "三问全覆盖 + 三类分析，缺附录与代码（APPX 命中 0）。"
+      }
+    },
+    {
+      "id": "2025A_apmcm25302425",
+      "file": "benchmarks/apmcm/awards/2025A_apmcm25302425.pdf",
+      "year": 2025,
+      "problem": "A",
+      "team": "apmcm25302425",
+      "pages_in_excerpt": 29,
+      "subscores": {"summary": 86, "modeling": 86, "results": 84, "writing": 82, "completeness": 82},
+      "total": 84.4,
+      "basis": {
+        "summary": "摘要按 Problem 1/2/3 给出 146.4、84.5、292.7、0.4924、0.611、4.389、33.3% 等量化结果，并给出统一结论（三问均节能 33.3%）。",
+        "modeling": "DH 参数运动学 + 非均匀速度曲线 + 多目标能量优化，三问共用一套运动学框架，假设与符号表齐全。",
+        "results": "33.3% 的一致节能率是跨问题交叉验证，可信度加分；但仅 5 张表、22 张图，部分结论靠图读。",
+        "writing": "结构清楚（5.1/5.2/5.3 每问 Model Preparation—Model—Result），个别词粘连（'Analysis ofspecific Issues'）。",
+        "completeness": "三问全 + 灵敏度，缺代码；末尾有 AI 使用声明（'AI only assisted with language expression optimization'），属透明做法。"
+      }
+    },
+    {
+      "id": "2025B_apmcm25304268",
+      "file": "benchmarks/apmcm/awards/2025B_apmcm25304268.pdf",
+      "year": 2025,
+      "problem": "B",
+      "team": "apmcm25304268",
+      "pages_in_excerpt": 36,
+      "subscores": {"summary": 86, "modeling": 86, "results": 84, "writing": 82, "completeness": 80},
+      "total": 84.1,
+      "basis": {
+        "summary": "摘要给出太阳波段平均发射率 0.0389、净冷却功率 79.49 W/m²、14.95 等数字，方法（TMM + Kirchhoff）与结论对应。",
+        "modeling": "传输矩阵法算多层膜光谱 + 基尔霍夫定律求发射率 + 自适应优化，物理与优化耦合自然，是机理+优化混合的范例。",
+        "results": "膜厚扫描、材料选择、多层结构三组实验，9 张表 + 灵敏度分析；成本-性能权衡有边际效率曲线。",
+        "writing": "结构完整，图表规范；部分图例文字被抽成正文碎片（'0.023 Score' 等），排版细节一般。",
+        "completeness": "三问 + 灵敏度，缺代码；9 条参考文献是同批最多。"
+      }
+    },
+    {
+      "id": "2025C_apmcm25301412",
+      "file": "benchmarks/apmcm/awards/2025C_apmcm25301412.pdf",
+      "year": 2025,
+      "problem": "C",
+      "team": "apmcm25301412",
+      "pages_in_excerpt": 27,
+      "subscores": {"summary": 88, "modeling": 84, "results": 86, "writing": 84, "completeness": 80},
+      "total": 84.8,
+      "basis": {
+        "summary": "摘要给出 25% 关税→农业出口 -64.1%、阿根廷 +245%、汽车 11.1%、半导体 30%/60% 等可核对数字，并提出 SMDEF 框架，信息量最大。",
+        "modeling": "约束 Armington + 博弈 + 系统动力学多层框架，五问分层；框架宏大但各模块耦合系数来源需查正文。",
+        "results": "每问配 'Validity Analysis and Robustness Check'（第 5.3/6.3 节），16 处基线对比，是本批里验证意识最强的之一。",
+        "writing": "政策叙事清楚、结论用要点列出，学术写作规范；54 张图略密。",
+        "completeness": "五问全覆盖 + 每问稳健性，缺代码；政策建议段超出题目范围但属加分。"
+      }
+    },
+    {
+      "id": "2025D_apmcm25310840",
+      "file": "benchmarks/apmcm/awards/2025D_apmcm25310840.pdf",
+      "year": 2025,
+      "problem": "D",
+      "team": "apmcm25310840",
+      "pages_in_excerpt": 27,
+      "subscores": {"summary": 82, "modeling": 84, "results": 82, "writing": 78, "completeness": 78},
+      "total": 81.3,
+      "basis": {
+        "summary": "摘要给出 263.9、49.5、789.67、639.55、4.52s、2.5%、48%、15% 等成本/工时/间隙数字，并说明 MIP→QUBO 路线。",
+        "modeling": "UC 的 MIP 模型（DC 潮流 + N-1 + 旋转备用）+ QUBO 重构 + 量子启发启发式 + 规模缩减，建模链条完整。",
+        "results": "28 张表支撑逐机组出力与成本，含计算时间 4.52s；灵敏度与验证各 7/19 处。",
+        "writing": "表格极多、正文偏薄，读者需自行拼装结论；章节编号有断档（6.1 前无 5.x 标题）。",
+        "completeness": "四问齐全，无优缺点讨论（SW 命中 0），参考文献仅 1 条，附录 1 处。"
+      }
+    }
+  ],
+  "how_to_use": [
+    "scripts/calibrate.py 只读本文件的 scores 字典（键名与审稿结果文件名可互相包含即匹配），papers[].basis 供人复核，脚本忽略。",
+    "Phase 1 需要 PDF 文本后端（fitz/pdfplumber/PyPDF2），本机三者皆缺则脚本按设计 SKIP（exit 3），这不代表校准失败。",
+    "Phase 2 需要先有机器盲评结果目录（每篇一个 *.md，内含 '判定 85/100' 或 '总分: 85' 形式），再 --compare 对比本文件的 scores。"
+  ]
+}

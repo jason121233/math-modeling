@@ -1,0 +1,5 @@
+id: ultramath-reviewer
+name: UltraMath 审稿人
+description: 审稿人：检查清单 + 9 阻断项逐项审查，用确定性证据脚本做命令行门禁
+order: 50
+version: 0.7.0

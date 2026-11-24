@@ -1,0 +1,302 @@
+# UltraMath
+
+面向数学建模竞赛的 DSH 工作流插件：把「读题 → 建模 → 编码 → 独立验算 → 论文 → 审稿」拆成 **5 个协作角色预设**，用**模型库**（篇数以 `skills/模型库/` 为准）、**LaTeX 论文模板**和 **3 道确定性门禁**把过程约束住。
+
+它不是一个"全自动写论文"的按钮。它是一套**带门禁的协作工作流**：角色各管一段，产物落盘可检查，关键数字必须能追溯到代码输出，审稿用脚本而不是感觉。
+
+## 适用与不适用
+
+**适用**
+
+- APMCM / CUMCM / MCM 等 3–4 天的数学建模团队赛，需要分工、交接与统一质量底线。
+- 单人参赛，想用固定流程减少"写到哪算哪"的漂移。
+- 教学、训练、复盘：想看一套完整产物的标准形态。
+
+**不适用**
+
+- 期待"一键出获奖论文"：插件不生成赛题数据，不替你判断题目是否选对，也不保证获奖。
+- 非数学建模任务（普通数据分析、纯代码项目）：Skills 与门禁会显得过重。
+- 无 LaTeX 环境又必须交 PDF：可以产出 `.tex` 源文件，但编译门禁不会通过（见"已知限制"）。
+- 需要"边聊边换角色"的单会话：预设在中途不能切换，换角色请新建会话或用主控派 subagent。
+
+## 安装
+
+从 GitHub 安装（推荐）：
+
+```powershell
+dsh plugin --profile web add github:Andiii208/dsh-ultramath
+```
+
+本地开发安装（把路径换成你的仓库目录）：
+
+```powershell
+dsh plugin --profile web add C:\Users\you\Documents\dsh-ultramath
+```
+
+安装后确认注入行（Windows 用 `Select-String`）：
+
+```powershell
+dsh --profile web --dump-config | Select-String ultramath
+```
+
+应能看到 6 行：1 行 `id: ultramath`（插件本体），5 行 `id: preset-ultramath*`（预设声明）。
+
+首次安装后请重启 DSH，并**新建会话**让预设加载。重启后确认技能已落盘：
+
+```powershell
+Test-Path "$env:USERPROFILE\.dsh\skills\ultramath\SKILL.md"
+```
+
+## 5 个预设怎么用
+
+预设定义在会话创建时加载，所以在**新建会话的预设选择器**里选：
+
+| 预设 | 一句话 |
+| --- | --- |
+| **UltraMath** | 主控。一个会话跑完 Phase 0–4，按阶段切换数学家 / 工程师 / 作家 / 审稿人身份。 |
+| **UltraMath 数学家** | 只做读题、框架与数学推导，写 `求解/模型推导/`，不写代码不写论文。 |
+| **UltraMath 工程师** | 把模型变成能跑的代码，产出 CSV、图片与 `冻结数字.json`，必须实际运行验证。 |
+| **UltraMath 作家** | 基于推导与结果写多文件 LaTeX 论文，`xelatex` 连跑 2 遍过编译门禁。 |
+| **UltraMath 审稿人** | 按 9 条阻断项审查，跑证据脚本，只写 `审稿/`。 |
+
+团队协作时，每人新建一个会话选自己的角色，用 `求解/进度.md` 交接；独立验算用主控派 subagent，避免"自己验自己"。
+
+会话中途不支持切换预设。需要换角色时新建会话，或让主控在会话内用 subagent 以另一角色执行。
+
+插件配置项（`lib/index.js` 的 `Config`）：
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 关闭后不注入提示、不同步技能。 |
+| `announceToAgent` | `false` | 是否向 agent 注入一段技能提示（≤120 token）。 |
+| `skillRoot` | `""` | 自定义技能根目录；空表示 `~/.dsh/skills`。 |
+
+## 工作流一图流
+
+```mermaid
+flowchart TD
+  P0["Phase 0 读题<br/>选题与拆问"] --> P01["Phase 0.5 框架<br/>求解/模型推导/框架设计.md"]
+  P01 -->|"门禁 1：核心思想/核心量/五问映射/命题树 四项齐全"| P1["Phase 1 数学推导<br/>问题X_数学推导.md"]
+  P1 --> P2["Phase 2 编码与运行<br/>问题X_求解.py → 结果/*.csv + 图片/*.png"]
+  P2 -->|"门禁 2：结果与图片非空、代码实际运行"| P25{"Phase 2.5 独立验算<br/>不同方法复算关键数值"}
+  P25 -->|"分歧率低于 10% → PASS"| P3["Phase 3 论文<br/>xelatex ×2"]
+  P25 -->|"10%–30% → SUSPECT"| ARB["证据仲裁"]
+  P25 -->|"高于 30% → FAIL"| P2
+  ARB --> P3
+  P3 -->|"门禁 3：! 错误行 = 0、图表与 AI 味达标、数字一致"| P4["Phase 4 审稿<br/>B1–B9 阻断项"]
+  P4 -->|"blocker"| P1
+  P4 -->|"通过"| DONE["交付：PDF + 结果 + 审稿单"]
+```
+
+纯文本版：
+
+```
+Phase 0 读题 → Phase 0.5 框架 →[门禁1]→ Phase 1 推导 → Phase 2 编码
+→[门禁2]→ Phase 2.5 独立验算 →[<10%]→ Phase 3 论文 →[门禁3]→ Phase 4 审稿
+                  ↑ 10–30% 证据仲裁        ↑ >30% 回退 Phase 2
+                  └──────────── blocker ── 回退 Phase 1 ──────────┘
+```
+
+三个门禁都不通过就不进入下一阶段。回退只修复问题，不重新做一遍推导。
+
+## 目录结构与产物
+
+插件安装后的技能目录（只读，由插件运行时同步，勿手改）：
+
+```
+~/.dsh/skills/ultramath/
+├─ SKILL.md
+├─ 模型库/            # 模型、方法选择、图表规范、LaTeX 排版、论文架构……（篇数以目录为准）
+├─ templates/论文/    # cumcmthesis 多文件模板 + merge_tex.py
+├─ scripts/           # check_figures.py / check_ai_taste.py / check_latex_log.py
+│  └─ review_loop/    # 确定性审稿引擎
+└─ values/thresholds.json
+```
+
+项目工作区（`PROJECT_ROOT` 是会话工作目录，必须与技能目录不同）：
+
+```
+PROJECT_ROOT/
+├─ 求解/
+│  ├─ 进度.md                    # phase/status/current + 6 行阶段表
+│  ├─ 求解计划.md
+│  ├─ 模型推导/
+│  │  ├─ 框架设计.md
+│  │  └─ 问题1_数学推导.md
+│  ├─ 问题1/
+│  │  ├─ 问题1_求解.py
+│  │  ├─ 结果/*.csv              # utf-8-sig
+│  │  ├─ 图片/*.png              # DPI ≥ 300
+│  │  └─ 冻结数字.json            # 值 + 单位 + 来源
+│  └─ 冻结数字.json               # 也可全项目统一一份
+├─ 论文/
+│  ├─ 论文.tex / 0.摘要.tex / … / 附录.tex
+│  └─ 论文.pdf
+└─ 审稿/
+   ├─ seat-a.json / seat-b.json / seat-c.json   # 三席盲评评分卡（blind_review.py 可判）
+   └─ 审查清单.md                # 逐项 ✅/❌ + 修复建议 + 盲评 verdict
+```
+
+## 质量门禁
+
+阈值以 `values/thresholds.json` 为单一权威源（插件同步到技能目录）。
+
+| 门禁 | 指标 | 通过标准 |
+| --- | --- | --- |
+| Phase 0.5 框架 | 四项结构 | 一句话核心思想、核心量 ≤3、N 问递进映射（N = 题目小问数）、命题树 ≤2 层，齐全 |
+| Phase 2 编码 | 产物 | 代码实际运行；每题 `结果/*.csv` 与 `图片/*.png` 非空 |
+| Phase 2.5 验算 | 分歧率 | `< 0.10` PASS；`0.10–0.30` SUSPECT（必须证据仲裁）；`> 0.30` FAIL |
+| Phase 3 编译 | 日志 | `xelatex` 连跑 2 遍；`check_latex_log.py` 退出码 0（`!` 错误行 0） |
+| Phase 3 图表 | 规范分 | 平均分 ≥ 80；图片 DPI ≥ 300 |
+| Phase 3 文风 | AI 味 | 平均分 ≥ 80 |
+| 数字一致性 | 不一致数 | 摘要/正文/结论/表格与冻结数字不一致 = 0 |
+| Phase 4 审稿 | 评分 | 3 席评审；awardScore ≥ 85，底线 70；席间分差 > 20 触发复核 |
+
+门禁是命令行的、可复现的；不是"审稿人觉得还行"。
+
+确定性门禁一条命令跑完，判分交给脚本而不是感觉：
+
+```bash
+# 六项门禁（编译日志 / 代码 / 格式与交叉引用 / 图表 / AI 味 / 数字一致性）
+python "$SKILL_ROOT/scripts/review_loop/verify_all.py" 2026A --root . --json
+
+# 三席盲评（读 审稿/seat-{a,b,c}.json，校验权重与证据，算加权分）
+python "$SKILL_ROOT/scripts/review_loop/blind_review.py" . --require-award
+```
+
+`verify_all.py` 退出码：`0` 全过 / `1` 有阻断项（含交付清单必备产物缺失 `missing`）/ `2` 参数或工作区错误 / `3` 缺依赖未验证——**`3` 必须人工复核，不得当通过**。
+
+## 基准测试
+
+仓库自带 APMCM（亚太赛）历史赛题与官方选登优秀论文语料，以及一个把门禁脚本串起来打分的评测器，用来回答"这套技能是否真的能产出可交付、可复现、可判分的论文"。
+
+```bash
+# 语料：17 道赛题（2020–2024 A/B/C + 2024 中文赛）+ 11 篇官方选登优秀论文节选
+python scripts/fetch_apmcm_corpus.py --check      # 校验已入库语料的 sha256
+python scripts/bench_apmcm.py --self-test         # 合规样例 vs 缺陷样例的判别力自检
+python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评测.md
+```
+
+评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。当前基线：合规样例 **100.0**，缺陷样例 **22.9**（断言要求合规 ≥60 且分差 ≥20）。
+
+语料缺口不掩饰，逐条记在 `benchmarks/apmcm/MISSING.md`（部分附件在微云、获奖论文只有节选、奖项等级不可考）。评测器测的是结构、数字、可复现性与门禁噪声，**不判断模型对不对**。
+
+## 已知限制
+
+- **无 TeX**：不生成 PDF。Phase 3 编译门禁不通过，流程会停在报告，而不是伪造"已编译"。请安装 TeX Live / MiKTeX 并确保 `xelatex` 在 PATH。
+- **无 matplotlib 或中文字体**：图表可能缺字或降级；`check_figures.py` 会报问题。插件运行时走字体降级链，不随包分发 fonts。
+- **无网络**：插件自身不联网，模型库与模板都在本地；但 agent 调用模型 API 仍需网络。
+- **Windows**：脚本以 PowerShell 为主，不支持 bash 语法；请用 `pwsh`。含中文路径的拷贝由插件逐文件实现，但仍建议路径不含特殊符号。
+- **DSH 版本**：要求 DSH ≥ 0.2.2（`dsh.plugin.json` 的 `engines.dsh`），需支持 bundle patch 与 `@deepseek-ai/dsh-agent-preset` 声明行；本仓库在 0.2.2-rc.3 上验证。
+- **单会话单角色**：预设创建时加载，中途不能切换。
+- **不判断选题对错**：Phase 0 只做拆解与检查，不替你保证题目可做。
+
+## 故障排查
+
+完整的 12 条"现象 → 先查什么 → 修复 → 验证"见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)。下面是高频几条。
+
+**预设看不到**
+
+1. `dsh --profile web --dump-config | Select-String ultramath` 看不到 6 行 → 插件未装好或被旧配置覆盖，重装并重启。
+2. 有行但会话里不出现 → 预设声明行有 schema 错误时注册是"全有或全无"。在仓库跑 `node scripts/check-host-contract.mjs --host <宿主 node_modules>` 定位非法字段。
+3. 仍不出现 → 新建会话（旧会话不会重新加载预设）。
+
+**技能不可见 / SKILL.md 不存在**
+
+1. 看 DSH 日志有没有 `dsh-ultramath: skill synced into …: ultramath`。
+2. 检查 `~/.dsh/skills/ultramath/SKILL.md` 是否存在；不要手工改这个目录，下次启动会被覆盖。
+3. 沙箱只读会让同步失败：把 `skillRoot` 指到可写目录，或给工作区写权限。
+4. 同步失败不会留下半成品；修好权限后重启即可。
+
+**`xelatex` 找不到**
+
+```powershell
+xelatex --version
+```
+
+没有输出就安装 TeX Live 或 MiKTeX，并把 `xelatex` 加入 PATH。临时可用 `where.exe xelatex` 确认实际路径。
+
+**中文乱码 / cp936 报错**
+
+Python 默认编码可能不是 UTF-8：
+
+```powershell
+$env:PYTHONUTF8=1
+chcp 65001
+```
+
+CSV 统一用 `utf-8-sig` 写出；`.tex` 用 UTF-8 无 BOM。
+
+**编译失败**
+
+先看 `论文.log` 中 `!` 开头的行，或直接跑：
+
+```powershell
+python "$env:USERPROFILE\.dsh\skills\ultramath\scripts\check_latex_log.py" 论文\论文.log
+```
+
+退出码非 0 表示还有错误行；缺宏包时按日志提示安装，不要靠删内容绕过。
+
+**权限 / 沙箱只读**
+
+症状：技能同步失败、写 `求解/` 被拒。把会话工作区设为可写，或把项目放到可写目录；不要用管理员权限硬跑。
+
+**多 profile 并发**
+
+不同 profile 共用一个 `~/.dsh/skills` 时，插件用 `~/.dsh/skills/.ultramath.lock` 串行化，并有陈旧锁回收；仍建议每个 profile 配独立 `skillRoot`。
+
+**版本漂移**
+
+`0.6.x` 的旧机制会把预设复制到 `~/.dsh/.agent-presets/`；`0.7.0` 起插件不再写它，预设改由 `cordis.patch.yml` 声明行提供，新版 DSH 也不再读取该目录。升级后残留目录可删，不影响运行。确认实际版本：
+
+```powershell
+dsh --profile web --dump-config | Select-String "dsh-ultramath|preset-ultramath"
+```
+
+**装完不生效**
+
+重启 DSH 并新建会话。热装只影响之后创建的 agent；正在运行的会话仍用旧预设。
+
+## 开发
+
+运行时结构（声明行 → 预设 registry、技能同步、Phase 数据流）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+```powershell
+# 改完 presets/ 必须重新生成声明行，并保证入库版本一致
+node scripts/build-cordis-patch.mjs
+node scripts/build-cordis-patch.mjs --check
+
+# 包结构与元数据校验
+node scripts/validate-package.mjs
+node scripts/validate-package.mjs --pack
+
+# JS 单测（不要用 node --test：它会 spawn 子进程，受限沙箱里报 EPERM）
+node scripts/test-lib.mjs
+
+# 用宿主自己的插件树校验 cordis.patch.yml 每一行
+node scripts/check-host-contract.mjs --host C:\path\to\dsh\node_modules
+```
+
+Python 侧（目录存在时）：
+
+```powershell
+python -m unittest discover -s scripts/tests -v
+```
+
+当前基线尚未包含 `scripts/tests/`；CI 检测到该目录才执行，缺失时给出告警而不是假装通过。
+
+发布前另需：
+
+```powershell
+node scripts/sync-standalone.mjs --check
+```
+
+它校验公开仓与内部权威副本是否字节一致。
+
+## 致谢与许可
+
+- 感谢 DeepSeek Harness 提供的插件、预设与技能机制。
+- 论文模板基于 `cumcmthesis.cls`；感谢宏包作者与所有公开建模资料的作者。
+- 模型库部分内容整理自公开教材、论文与竞赛优秀论文，已在各文档内尽量标注来源；如有遗漏请提 issue。
+
+MIT License © 2026 Andiii208。见 [LICENSE](LICENSE)。

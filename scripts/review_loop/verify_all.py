@@ -1,0 +1,703 @@
+"""确定性验证门 — 编译/代码可跑/格式/图表/AI味/数字一致 → 机器可读 JSON。
+
+评审循环的"证据基线":BLOCK/MAJOR finding 的证据命令、每轮修复后的强制复验,
+都以本门为准。只读现有产物,不修改任何文件。
+
+v0.7.0 修复要点:
+- 检查脚本路径由 ``Path(__file__)`` 推导到随包 ``scripts/``（不再拼用户项目
+  的 ``--root/scripts``，那永远找不到；``--scripts-dir`` 可覆盖）；
+- 子进程以 bytes 捕获后按 UTF-8/本地编码/GBK 解码（Windows 控制台是 cp936）；
+- 所有 check 默认参与阻断，``--soft`` 列表可降级为 WARN；
+- **必备产物缺失（该跑的检查项因产物不存在而 N/A）记为 missing 并阻断**：
+  ``format``/``ai_taste``/``numbers`` 要 ``论文/论文.tex``，``code`` 要 ``求解/``，
+  ``figures`` 要 ``求解/`` 下的 PNG。只有 ``compile`` 允许 N/A（无 TeX 环境是
+  合法事实），其余项要用 ``--allow-missing format,numbers`` 显式豁免；否则
+  「整个 论文/ 目录不存在」会被判成"全过"，那是门禁最危险的一种假绿；
+- 但"该有结果却没有"（检查脚本缺失/崩溃/输出不可解析）记为 ERROR，必须算失败；
+  SKIP（产物在、缺依赖没验证成）计入 unverified，不算通过。
+
+退出码: 0 全部通过 / 1 存在阻断失败或必备产物缺失 / 2 输入或环境错误 /
+3 缺依赖导致未验证（必须人工复核，不得并入 0）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from collections import Counter
+import sys
+from pathlib import Path
+from typing import Any
+
+# 直接运行本脚本时,scripts/ 不在 sys.path,先引导以便导入 review_loop 包
+_SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+for _candidate in (_SCRIPTS_DIR.parent, _SCRIPTS_DIR):
+    if str(_candidate) not in sys.path:
+        sys.path.insert(0, str(_candidate))
+
+from review_loop.common import (  # noqa: E402
+    EXIT_FAIL,
+    EXIT_INPUT,
+    EXIT_OK,
+    EXIT_SKIP,
+    decode_output,
+    get_threshold,
+    load_thresholds,
+    print_json,
+    read_text,
+    setup_stdio,
+    threshold_source,
+)
+
+setup_stdio()
+
+# 编译错误兜底判定（仅在 check_latex_log.py 不可用时使用;正常走脚本）
+_COMPILE_ERROR_PATTERN = re.compile(r"(?m)^!\s|Emergency stop|Fatal error")
+
+# 交由子脚本解析的检查器（随包于 scripts/）
+_CHECKER_SCRIPTS = ("check_figures.py", "check_ai_taste.py", "check_latex_log.py")
+
+# N/A 与 SKIP 都不算失败（skipped 单独计数）
+_SKIPPED_STATUSES = {"N/A", "SKIP"}
+# 阻断失败状态
+_FAILED_STATUSES = {"FAIL", "ERROR"}
+
+# 默认允许"因环境缺失而 N/A"的检查项：无 TeX 环境编译不出 PDF 是合法事实，
+# 论文侧缺产物由 gate_paper 的 compile_artifact 兜（论文.pdf 缺失即 FAIL）。
+# 其它项（format/ai_taste/numbers/code/figures）缺产物一律记 missing 阻断。
+_DEFAULT_ALLOWED_MISSING = frozenset({"compile"})
+
+_CHECK_IDS = ("compile", "code", "format", "figures", "ai_taste", "numbers")
+
+
+def default_scripts_dir() -> Path:
+    """随包检查脚本目录：``scripts/``（本文件位于 ``scripts/review_loop/``）。"""
+    return Path(__file__).resolve().parent.parent
+
+
+_WORKSPACE_MARKERS = ("求解", "论文")
+
+
+def resolve_workspace(root: Path, problem: str) -> Path:
+    """定位赛题工作区。
+
+    两种布局都接受,与实际写作习惯一致:
+
+    * ``root/<problem>/求解/`` —— 一个根目录下放多道题(基准夹具、历年合集);
+    * ``root/求解/`` —— 直接在某道题的项目目录里跑(SKILL.md 的
+      ``PROJECT_ROOT/求解/``),此时 ``problem`` 只用于报告标注。
+    """
+    direct = (root / problem).resolve()
+    if direct.is_dir():
+        return direct
+
+    root = root.resolve()
+    has_marker = any((root / marker).is_dir() for marker in _WORKSPACE_MARKERS)
+    if has_marker:
+        return root
+
+    raise ValueError(
+        f"工作区不存在: {direct};"
+        f" 也没有把 {root} 当作项目目录(缺 {'/'.join(_WORKSPACE_MARKERS)} 子目录)"
+    )
+
+
+def _dir_has_files(directory: Path) -> bool:
+    """目录存在且含非隐藏文件。"""
+    if not directory.is_dir():
+        return False
+    return any(path.is_file() and not path.name.startswith(".") for path in directory.iterdir())
+
+
+def _tail(text: str, limit: int = 4) -> str:
+    """截取输出末尾 N 个非空行,避免长日志撑爆结果。"""
+    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
+    return " | ".join(lines[-limit:])
+
+
+def _run_checker(
+    scripts_dir: Path,
+    script_name: str,
+    args: list[str],
+    timeout: int = 300,
+) -> dict[str, Any]:
+    """执行随包检查脚本并解析其 JSON 输出。
+
+    返回 ``{"state": ok|missing|timeout|error|unparsable, ...}``:
+    - ``ok``: 进程正常退出（0 或 1），payload 为解析后的 JSON；
+    - ``missing``: 脚本不存在（该有结果却没有 → 上层记 ERROR）；
+    - ``timeout``/``error``: 无法完成；
+    - ``unparsable``: 输出不是 JSON。
+    """
+    script_path = scripts_dir / script_name
+    if not script_path.is_file():
+        return {"state": "missing", "reason": f"检查脚本缺失: {script_path}"}
+    command = [sys.executable, str(script_path), *args]
+    env = _child_env()
+    try:
+        proc = subprocess_run(command, timeout=timeout, env=env)
+    except TimeoutError:
+        return {"state": "timeout", "reason": f"{script_name} 超时({timeout}s)"}
+    except OSError as error:
+        return {"state": "error", "reason": f"无法执行 {script_name}: {error}"}
+    stdout, stderr = decode_output(proc.stdout, proc.stderr)
+    payload = _parse_json_output(stdout)
+    if payload is None:
+        return {
+            "state": "unparsable",
+            "reason": f"{script_name} 输出不可解析: {_tail(stdout + stderr) or '空输出'}",
+            "exit_code": proc.returncode,
+        }
+    return {
+        "state": "ok",
+        "exit_code": proc.returncode,
+        "payload": payload,
+        "output": stdout,
+        "stderr": stderr,
+    }
+
+
+def _child_env() -> dict[str, str]:
+    """子进程环境:强制 UTF-8 输出（子脚本自身也会 reconfigure,双保险）。"""
+    import os
+
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    return env
+
+
+def subprocess_run(command: list[str], timeout: int, env: dict[str, str]):
+    """以 bytes 捕获子进程输出（不用 text=True,避免编码假设）。
+
+    独立成函数便于测试替换；超时抛内置 ``TimeoutError``。
+    """
+    import subprocess
+
+    try:
+        return subprocess.run(
+            command,
+            capture_output=True,
+            timeout=timeout,
+            env=env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise TimeoutError(str(error)) from error
+
+
+def _parse_json_output(text: str) -> dict[str, Any] | None:
+    """从输出中解析 JSON 对象（容忍前后的无关行）。"""
+    stripped = text.strip()
+    if not stripped:
+        return None
+    candidates = [stripped]
+    start, end = stripped.find("{"), stripped.rfind("}")
+    if start >= 0 and end > start:
+        candidates.append(stripped[start : end + 1])
+    for candidate in candidates:
+        try:
+            payload = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(payload, dict):
+            return payload
+    return None
+
+
+def check_compile(
+    paper_dir: Path,
+    scripts_dir: Path,
+    thresholds: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """解析论文.log 统计编译错误;无 log 则 N/A。"""
+    log_path = paper_dir / "论文.log"
+    if not log_path.is_file():
+        return {"id": "compile", "status": "N/A", "detail": "无 论文.log(未编译)"}
+    max_errors = int(get_threshold(thresholds, "compile", "maxErrorLines", 0))
+    result = _run_checker(scripts_dir, "check_latex_log.py", [str(log_path), "--json"])
+    if result["state"] != "ok":
+        return {"id": "compile", "status": "ERROR", "detail": result["reason"]}
+    payload = result["payload"]
+    errors = payload.get("errors")
+    if not isinstance(errors, int):
+        return {"id": "compile", "status": "ERROR", "detail": "check_latex_log 未返回 errors 计数"}
+    status = "PASS" if errors <= max_errors else "FAIL"
+    detail = (
+        f"错误行数={errors}(上限 {max_errors});"
+        f"未定义引用={payload.get('undefined_references', '?')};"
+        f"Missing character={payload.get('missing_characters', '?')}"
+    )
+    return {"id": "compile", "status": status, "detail": detail}
+
+
+def check_code(problem_dir: Path) -> dict[str, Any]:
+    """每个问题脚本语法正确,且 结果/ 与 图片/ 均非空。"""
+    solve_dir = problem_dir / "求解"
+    if not solve_dir.is_dir():
+        return {"id": "code", "status": "N/A", "detail": "无 求解/"}
+    scripts = sorted(solve_dir.glob("问题*/*.py"))
+    if not scripts:
+        return {"id": "code", "status": "FAIL", "detail": "未找到 问题*/*.py"}
+    syntax_issues = _syntax_check(scripts)
+    question_dirs = sorted(solve_dir.glob("问题*/"))
+    empty_dirs = [
+        question_dir.name
+        for question_dir in question_dirs
+        if not _dir_has_files(question_dir / "结果") or not _dir_has_files(question_dir / "图片")
+    ]
+    detail = _code_detail(syntax_issues, empty_dirs)
+    status = "PASS" if not syntax_issues and not empty_dirs else "FAIL"
+    return {"id": "code", "status": status, "detail": detail}
+
+
+def _syntax_check(scripts: list[Path]) -> list[str]:
+    """用内置 compile() 做只读语法检查（不写 __pycache__,不污染用户项目）。"""
+    issues: list[str] = []
+    for script in scripts:
+        try:
+            compile(script.read_bytes(), str(script), "exec")
+        except SyntaxError as error:
+            issues.append(f"{script.name}:{error.lineno}:{error.msg}")
+        except (OSError, ValueError) as error:
+            issues.append(f"{script.name}:无法读取({error})")
+    return issues
+
+
+def _code_detail(syntax_issues: list[str], empty_dirs: list[str]) -> str:
+    """组装代码检查的详情文本。"""
+    parts: list[str] = []
+    if syntax_issues:
+        parts.append("语法: " + "; ".join(syntax_issues))
+    if empty_dirs:
+        parts.append("空结果/图片: " + "; ".join(empty_dirs))
+    return "; ".join(parts) if parts else "全部脚本可编译,结果/图片非空"
+
+
+_TEX_COMMENT_RE = re.compile(r"(?<!\\)%.*$", re.M)
+_TEX_INPUT_RE = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
+_FORBIDDEN_COMMANDS = (
+    ("\\tableofcontents", r"\\tableofcontents\b", "B8"),
+    ("\\newpage", r"\\newpage\b", ""),
+    ("\\pagebreak", r"\\pagebreak\b", ""),
+)
+_LABEL_RE = re.compile(r"\\label\s*\{([^{}]+)\}")
+_REF_RE = re.compile(r"\\(?:cref|Cref|ref|eqref)\s*\{([^{}]+)\}")
+
+
+def strip_tex_comments(text: str) -> str:
+    """去掉 LaTeX 注释（保留 \\% 转义），避免注释里的字面量被判违规。"""
+    return _TEX_COMMENT_RE.sub("", text)
+
+
+def collect_tex_files(paper_dir: Path) -> list[Path]:
+    """从 论文.tex 出发，按 \\input/\\include 递归收集实际参与编译的 .tex。"""
+    main = paper_dir / "论文.tex"
+    seen: set[Path] = set()
+    order: list[Path] = []
+
+    def visit(path: Path) -> None:
+        resolved = path.resolve()
+        if resolved in seen or not resolved.is_file():
+            return
+        seen.add(resolved)
+        order.append(resolved)
+        text = strip_tex_comments(read_text(resolved))
+        for raw in _TEX_INPUT_RE.findall(text):
+            name = raw.strip()
+            # 注意不能用 Path.with_suffix：中文文件名里的点会被当成扩展名分隔符
+            # （"5.1.问题1建模" 的 suffix 是 ".问题1建模"），只能按字符串补后缀。
+            target = resolved.parent / (name if name.lower().endswith(".tex") else name + ".tex")
+            visit(target)
+
+    visit(main)
+    return order
+
+
+def check_format(paper_dir: Path) -> dict[str, Any]:
+    """格式合规:无目录页/newpage/分页符、含核心公式汇总节、摘要含数值、无悬空引用与重复标签。"""
+    main = (paper_dir / "论文.tex").resolve()
+    if not main.is_file():
+        return {"id": "format", "status": "N/A", "detail": "无 论文.tex"}
+    files = collect_tex_files(paper_dir)
+    texts = {path: strip_tex_comments(read_text(path)) for path in files}
+    issues: list[str] = []
+
+    for path, text in texts.items():
+        for literal, pattern, code in _FORBIDDEN_COMMANDS:
+            if re.search(pattern, text):
+                suffix = f" ({code})" if code else ""
+                issues.append(f"{path.name}: 含 {literal}{suffix}")
+
+    combined = "\n".join(texts.values())
+    if "核心公式汇总" not in combined:
+        issues.append("缺核心公式汇总节 (B9)")
+
+    main_text = texts.get(main, "")
+    abstract = re.search(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", main_text, re.S)
+    if abstract and not re.search(r"[0-9]", abstract.group(1)):
+        issues.append("摘要无数值 (B1)")
+
+    labels: Counter[str] = Counter()
+    references: list[str] = []
+    for text in texts.values():
+        labels.update(name.strip() for name in _LABEL_RE.findall(text))
+        for group in _REF_RE.findall(text):
+            references.extend(name.strip() for name in group.split(",") if name.strip())
+    duplicated = sorted(name for name, count in labels.items() if count > 1)
+    if duplicated:
+        issues.append("重复 \\label: " + ", ".join(duplicated[:8]))
+    dangling = sorted({name for name in references if name not in labels})
+    if dangling:
+        issues.append("悬空引用（无对应 \\label）: " + ", ".join(dangling[:8]))
+
+    status = "PASS" if not issues else "FAIL"
+    return {"id": "format", "status": status, "detail": "; ".join(issues) or "格式合规"}
+
+
+
+def _has_png(directory: Path) -> bool:
+    """按扩展名递归判断是否含 PNG（不要求目录名含"图片"）。"""
+    try:
+        return any(path.is_file() and path.suffix.lower() == ".png" for path in directory.rglob("*"))
+    except OSError:
+        return False
+
+
+def check_figures(
+    scripts_dir: Path,
+    solve_dir: Path,
+    thresholds: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """复用随包 check_figures.py 的 JSON 输出判定图表平均分（百分制阈值）。"""
+    if not solve_dir.is_dir():
+        return {"id": "figures", "status": "N/A", "detail": "无 求解/"}
+    if not _has_png(solve_dir):
+        return {"id": "figures", "status": "N/A", "detail": "求解/ 下无 PNG 图表"}
+    result = _run_checker(scripts_dir, "check_figures.py", [str(solve_dir), "--json"])
+    if result["state"] != "ok":
+        return {"id": "figures", "status": "ERROR", "detail": result["reason"]}
+    payload = result["payload"]
+    if result["exit_code"] == 3:
+        reason = payload.get("reason") or "缺少 Pillow/numpy"
+        return {"id": "figures", "status": "SKIP", "detail": f"跳过(缺依赖): {reason}"}
+    if result["exit_code"] == 2:
+        return {"id": "figures", "status": "ERROR", "detail": f"检查器输入错误: {payload.get('reason') or _tail(result['output'])}"}
+    average = payload.get("avg_score")
+    if not isinstance(average, (int, float)):
+        return {"id": "figures", "status": "ERROR", "detail": "check_figures 未返回 avg_score"}
+    minimum = float(get_threshold(thresholds, "figures", "minAvgScore", 80))
+    average_100 = round(float(average) * 10, 1)
+    status = "PASS" if average_100 >= minimum else "FAIL"
+    return {
+        "id": "figures",
+        "status": status,
+        "detail": f"平均分={average}/10({average_100:.0f}/100,阈值 {minimum:g})",
+    }
+
+
+def check_ai_taste(
+    scripts_dir: Path,
+    paper_dir: Path,
+    thresholds: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """复用随包 check_ai_taste.py 的 JSON 输出判定 AI 味质量分。"""
+    tex_path = paper_dir / "论文.tex"
+    if not tex_path.is_file():
+        return {"id": "ai_taste", "status": "N/A", "detail": "无 论文.tex"}
+    result = _run_checker(scripts_dir, "check_ai_taste.py", [str(tex_path), "--json"])
+    if result["state"] != "ok":
+        return {"id": "ai_taste", "status": "ERROR", "detail": result["reason"]}
+    payload = result["payload"]
+    if result["exit_code"] == 3:
+        return {"id": "ai_taste", "status": "SKIP", "detail": f"跳过(缺依赖): {payload.get('reason') or '未知'}"}
+    if result["exit_code"] == 2:
+        return {"id": "ai_taste", "status": "ERROR", "detail": f"检查器输入错误: {payload.get('reason') or _tail(result['output'])}"}
+    quality = payload.get("avg_quality")
+    index = payload.get("avg_index")
+    if not isinstance(quality, (int, float)):
+        return {"id": "ai_taste", "status": "ERROR", "detail": "check_ai_taste 未返回 avg_quality"}
+    minimum = float(get_threshold(thresholds, "aiTaste", "minAvgScore", 80))
+    status = "PASS" if float(quality) >= minimum else "FAIL"
+    return {
+        "id": "ai_taste",
+        "status": status,
+        "detail": f"AI味指数={index}/100(质量分={quality}/100,阈值 {minimum:g})",
+    }
+
+
+# ── 数字一致性（冻结数字.json ↔ 论文） ──────────────────────
+_NUMBER_RE = re.compile(r"^[-+]?\d+(?:\.\d+)?$")
+_PAPER_NUMBER_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
+_VALUE_KEYS = ("值", "value", "数值", "结果")
+
+
+def _collect_frozen_numbers(node: Any, out: list[float]) -> None:
+    """递归提取冻结数字:识别 值/value/数值/结果 键,其余按结构下钻。"""
+    if isinstance(node, bool):
+        return
+    if isinstance(node, (int, float)):
+        out.append(float(node))
+        return
+    if isinstance(node, str):
+        text = node.strip()
+        if _NUMBER_RE.match(text):
+            out.append(float(text))
+        return
+    if isinstance(node, dict):
+        for key in _VALUE_KEYS:
+            if key in node:
+                _collect_frozen_numbers(node[key], out)
+                return
+        for value in node.values():
+            _collect_frozen_numbers(value, out)
+        return
+    if isinstance(node, list):
+        for item in node:
+            _collect_frozen_numbers(item, out)
+
+
+def _paper_numbers(text: str) -> list[str]:
+    """提取论文中的数字字面量（先剥掉 LaTeX 行注释）。"""
+    without_comments = re.sub(r"(?<!\\)%.*", "", text)
+    return _PAPER_NUMBER_RE.findall(without_comments)
+
+
+def _number_matches(value: float, paper_numbers: list[str]) -> bool:
+    """冻结值是否在论文中出现（按论文数字的小数位四舍五入比较）。"""
+    for literal in paper_numbers:
+        decimals = len(literal.split(".")[1]) if "." in literal else 0
+        try:
+            if abs(round(value, decimals) - float(literal)) < 1e-9:
+                return True
+        except (ValueError, OverflowError):
+            continue
+    return False
+
+
+def check_numbers(
+    problem_dir: Path,
+    paper_dir: Path,
+    thresholds: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """论文关键数字必须与 求解/**/冻结数字.json 一致（缺一即 mismatch）。"""
+    tex_path = paper_dir / "论文.tex"
+    if not tex_path.is_file():
+        return {"id": "numbers", "status": "N/A", "detail": "无 论文.tex"}
+    solve_dir = problem_dir / "求解"
+    search_root = solve_dir if solve_dir.is_dir() else problem_dir
+    frozen_files = sorted(search_root.rglob("冻结数字.json"))
+    if not frozen_files:
+        return {"id": "numbers", "status": "N/A", "detail": "无 冻结数字.json"}
+
+    frozen: list[float] = []
+    for frozen_file in frozen_files:
+        try:
+            payload = json.loads(read_text(frozen_file))
+        except (OSError, ValueError) as error:
+            return {"id": "numbers", "status": "ERROR", "detail": f"冻结数字不可解析: {frozen_file.name}: {error}"}
+        _collect_frozen_numbers(payload, frozen)
+    unique_values = sorted({round(value, 6) for value in frozen})
+    if not unique_values:
+        return {"id": "numbers", "status": "N/A", "detail": f"{len(frozen_files)} 个冻结文件未含可识别数值"}
+
+    # 分章模板（0.摘要.tex … 9.评价改进.tex + \input）里的数字同样要算数：
+    # 只读 论文.tex 会让"照模板分章写"的论文数字全部不可见，直接判 FAIL。
+    paper_text = "\n".join(read_text(path) for path in collect_tex_files(paper_dir))
+    literals = _paper_numbers(paper_text)
+    missing = [value for value in unique_values if not _number_matches(value, literals)]
+    maximum = int(get_threshold(thresholds, "numbers", "maxMismatch", 0))
+    status = "PASS" if len(missing) <= maximum else "FAIL"
+    detail = f"冻结值 {len(unique_values)} 个,论文缺失 {len(missing)} 个(上限 {maximum})"
+    if missing:
+        detail += ";缺: " + ", ".join(f"{value:g}" for value in missing[:5])
+        if len(missing) > 5:
+            detail += f" …(+{len(missing) - 5})"
+    return {"id": "numbers", "status": status, "detail": detail}
+
+
+def summarize_checks(
+    checks: list[dict[str, Any]],
+    soft: Any = (),
+    allow_missing: Any = (),
+) -> dict[str, Any]:
+    """汇总检查结果。
+
+    - **必备产物缺失**（检查项因产物不存在而 N/A，且不在 ``allow_missing`` 里）
+      记入 ``missing`` 并阻断通过——否则「整个 论文/ 目录不存在」会假绿；
+    - SKIP（产物存在但缺依赖，没能真正验证）也计入 skipped，但**不算通过**，
+      单独记入 ``unverified``——"该有结果却没有"不能当通过；
+    - soft 名单里的检查项失败降级 WARN 且不阻断。
+    """
+    soft_set = {str(item) for item in (soft or [])}
+    allowed_missing = set(_DEFAULT_ALLOWED_MISSING) | {str(item) for item in (allow_missing or ())}
+    result_checks: list[dict[str, Any]] = []
+    failed: list[str] = []
+    skipped: list[str] = []
+    missing: list[str] = []
+    unverified: list[str] = []
+    warns: list[str] = []
+    blocking: list[str] = []
+    executed_pass = False
+
+    for item in checks:
+        check = dict(item)
+        check_id = str(check.get("id", "unknown"))
+        is_blocking = check_id not in soft_set
+        check["blocking"] = is_blocking
+        status = str(check.get("status", "ERROR"))
+        if is_blocking:
+            blocking.append(check_id)
+        elif status in _FAILED_STATUSES:
+            check["status"] = "WARN"
+            check["detail"] = f"{check.get('detail', '')}(--soft 降级)".strip()
+            status = "WARN"
+        if status in _SKIPPED_STATUSES:
+            skipped.append(check_id)
+            if status == "SKIP" and is_blocking:
+                unverified.append(check_id)
+            elif status == "N/A" and is_blocking and check_id not in allowed_missing:
+                missing.append(check_id)
+        elif status in _FAILED_STATUSES:
+            failed.append(check_id)
+        elif status == "WARN":
+            warns.append(check_id)
+        elif status == "PASS" and is_blocking:
+            executed_pass = True
+        result_checks.append(check)
+
+    return {
+        "checks": result_checks,
+        "all_pass": not failed and executed_pass and not unverified and not missing,
+        "failed": failed,
+        "skipped": skipped,
+        "skipped_count": len(skipped),
+        "missing": sorted(missing),
+        "unverified": sorted(unverified),
+        "warns": warns,
+        "blocking_checks": blocking,
+        "soft": sorted(soft_set),
+        "allow_missing": sorted(allowed_missing),
+    }
+
+
+def verify_all(
+    root: Path,
+    problem: str,
+    soft: Any = (),
+    allow_missing: Any = (),
+    scripts_dir: Path | str | None = None,
+    thresholds: dict[str, Any] | None = None,
+    thresholds_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """汇总六类检查为机器可读结果。"""
+    workspace = resolve_workspace(root, problem)
+    paper_dir = workspace / "论文"
+    solve_dir = workspace / "求解"
+    resolved_scripts = Path(scripts_dir).resolve() if scripts_dir else default_scripts_dir()
+    resolved_thresholds = thresholds if isinstance(thresholds, dict) else load_thresholds(thresholds_path)
+    checks = [
+        check_compile(paper_dir, resolved_scripts, resolved_thresholds),
+        check_code(workspace),
+        check_format(paper_dir),
+        check_figures(resolved_scripts, solve_dir, resolved_thresholds),
+        check_ai_taste(resolved_scripts, paper_dir, resolved_thresholds),
+        check_numbers(workspace, paper_dir, resolved_thresholds),
+    ]
+    report = summarize_checks(checks, soft, allow_missing)
+    report.update(
+        {
+            "problem": problem,
+            "scripts_dir": str(resolved_scripts),
+            "thresholds": threshold_source(thresholds_path),
+        }
+    )
+    return report
+
+
+def _parse_check_list(values: list[str] | None, flag: str) -> list[str]:
+    """展开 --soft / --allow-missing 的逗号/空格写法。"""
+    result: list[str] = []
+    for value in values or []:
+        for part in re.split(r"[,\s]+", str(value).strip()):
+            if part:
+                result.append(part)
+    unknown = [item for item in result if item not in _CHECK_IDS]
+    if unknown:
+        raise ValueError(f"{flag} 含未知检查项: {', '.join(unknown)}（可用: {', '.join(_CHECK_IDS)}）")
+    return result
+
+
+def _parse_soft(values: list[str] | None) -> list[str]:
+    return _parse_check_list(values, "--soft")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="评审循环确定性验证门（输出 JSON）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "检查项: " + ", ".join(_CHECK_IDS) + "\n"
+            "默认所有检查项都参与阻断；--soft 列出的检查项失败只记 WARN。\n"
+            "N/A（前置产物缺失）计入 skipped，不影响通过；\n"
+            "SKIP（产物在但缺依赖，没真正验证）计入 skipped/unverified，不算通过。\n"
+            "检查脚本缺失/崩溃/输出不可解析记 ERROR，算失败。\n"
+            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（缺依赖导致未验证）。"
+        ),
+    )
+    parser.add_argument("problem", help="赛题工作区,如 2026A")
+    parser.add_argument("--root", default=".", help="项目根目录(默认当前目录)")
+    parser.add_argument(
+        "--scripts-dir",
+        default=None,
+        help="检查脚本目录(默认=本文件同级的 scripts/,通常无需指定)",
+    )
+    parser.add_argument(
+        "--soft",
+        action="append",
+        default=[],
+        metavar="CHECK",
+        help="降级为 WARN 的检查项(可重复或逗号分隔): " + ", ".join(_CHECK_IDS),
+    )
+    parser.add_argument(
+        "--allow-missing",
+        action="append",
+        default=[],
+        metavar="CHECK",
+        help="显式豁免必备产物缺失(可重复或逗号分隔),例如无 TeX 环境豁免 format: "
+        + ", ".join(_CHECK_IDS),
+    )
+    parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
+    parser.add_argument("--json", action="store_true", help="输出 JSON(默认行为,保留此开关兼容调用方)")
+    return parser
+
+
+def main() -> None:
+    """CLI 入口: python scripts/review_loop/verify_all.py <题号> [--root] [--soft ...]"""
+    args = _build_parser().parse_args()
+    try:
+        soft = _parse_soft(args.soft)
+        allow_missing = _parse_check_list(args.allow_missing, "--allow-missing")
+        report = verify_all(
+            Path(args.root).resolve(),
+            args.problem,
+            soft=soft,
+            allow_missing=allow_missing,
+            scripts_dir=args.scripts_dir,
+            thresholds_path=args.thresholds,
+        )
+    except ValueError as error:
+        print_json({"error": str(error), "all_pass": False})
+        sys.exit(EXIT_INPUT)
+    print_json(report)
+    if report["all_pass"]:
+        sys.exit(EXIT_OK)
+    if not report["failed"] and not report.get("missing") and report.get("unverified"):
+        # 产物在、依赖缺：没真正验证过，按"跳过"退出，绝不冒充通过
+        sys.exit(EXIT_SKIP)
+    sys.exit(EXIT_FAIL)
+
+
+if __name__ == "__main__":
+    main()

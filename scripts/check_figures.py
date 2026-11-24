@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""UltraMath — 图表质量审查（10 分制打分，百分制门禁）。
+
+审查维度:
+  1. 标注完整性 (3分) — 标题/轴标签/图例/数值标注（基于源码正则）
+  2. 配色科学性 (3分) — 色盲安全/colormap
+  3. 排版审美   (2分) — DPI/尺寸/背景色
+  4. 技术规范   (2分) — 文件大小/格式
+
+用法::
+
+    python scripts/check_figures.py 求解/
+    python scripts/check_figures.py --dir 求解/ --json
+    python scripts/check_figures.py 求解/ --report 审稿结果/图表质量报告.md
+
+v0.7.0 修复:
+- 缺少 Pillow/numpy 时统一输出 ``{"status":"skipped","reason":...}`` 并 exit 3，
+  不再"一处扣分一处跳过"，skipped 绝不算通过；
+- PNG 按扩展名递归收集（可 ``--dir`` / ``--glob`` 指定），空结果 exit 2，
+  不再要求目录名含"图片"而静默返回空；
+- 默认**不写**任何报告文件，仅 ``--report <path>`` 时落盘；
+- 新增 ``--json``；达标线读 values/thresholds.json 的 figures.minAvgScore（百分制）。
+
+退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（缺 Pillow/numpy）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+import warnings
+from datetime import datetime
+from pathlib import Path
+
+warnings.filterwarnings("ignore")
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from review_loop.common import (  # noqa: E402
+    EXIT_FAIL,
+    EXIT_INPUT,
+    EXIT_OK,
+    EXIT_SKIP,
+    get_threshold,
+    load_thresholds,
+    print_json,
+    setup_stdio,
+)
+
+setup_stdio()
+
+# ── 依赖探测（Pillow/numpy 仅画质检查需要；缺失即 skipped，不算通过） ──
+try:
+    from PIL import Image
+    import numpy as np
+
+    PIL_AVAILABLE = True
+    PIL_IMPORT_ERROR = ""
+except Exception as error:  # ImportError 或依赖损坏
+    Image = None  # type: ignore[assignment]
+    np = None  # type: ignore[assignment]
+    PIL_AVAILABLE = False
+    PIL_IMPORT_ERROR = f"{type(error).__name__}: {error}"
+
+# ── 配置 ────────────────────────────────────────────────────
+
+# 色盲不安全的配色对 (禁止同时出现的色相组合)
+COLORBLIND_UNSAFE_PAIRS = [
+    ("red", "green"),
+    ("#EE6677", "#228833"),  # Paul Tol Bright red + green
+    ("#CC3311", "#117733"),
+    ("#B85042", "#7E9B7E"),  # 暖色调 陶土红 + 鼠尾草绿
+]
+
+# 推荐 colormap 列表
+RECOMMENDED_CMAPS = {
+    "cividis", "viridis", "plasma", "inferno", "magma",
+    "RdBu_r", "RdBu", "coolwarm", "PiYG", "PRGn",
+}
+
+# 最小文件大小 (低于此值认为图表异常)
+MIN_FILE_SIZE_KB = 5
+
+# 合理尺寸范围 (像素)
+MIN_WIDTH = 600
+MIN_HEIGHT = 400
+
+# DPI 部分给满分的最低门槛（低于此值按比例扣分；总门槛由 thresholds minDpi 决定）
+DPI_PARTIAL_CREDIT = 150
+
+
+# ── 检查函数 ────────────────────────────────────────────────
+
+def check_dpi(filepath: str, min_dpi: float = 300) -> dict:
+    """检查 DPI（min_dpi 来自 thresholds.figures.minDpi）。
+
+    图片容器存的是有理数，PIL 写 300 dpi 读回常是 299.9994，因此比较时留
+    0.5 的容差，避免出现 ``DPI=300 < 300`` 这种自相矛盾的结论。
+    """
+    try:
+        image = Image.open(filepath)
+        dpi = image.info.get("dpi") or (72, 72)
+        dpi_x = float(dpi[0]) if dpi else 72.0
+        width, height = image.size
+        meets_min = dpi_x + 0.5 >= min_dpi
+        meets_partial = dpi_x + 0.5 >= DPI_PARTIAL_CREDIT
+        score = 2.0 if meets_min else (1.0 if meets_partial else 0)
+        issues = [] if meets_min else [f"DPI={dpi_x:.0f} < {min_dpi:g}"]
+        return {
+            "dpi_x": round(dpi_x, 1),
+            "dpi_y": round(float(dpi[1]), 1) if len(dpi) > 1 else round(dpi_x, 1),
+            "width": width,
+            "height": height,
+            "score": score,
+            "issues": issues,
+        }
+    except Exception as error:
+        return {"dpi_x": 0, "dpi_y": 0, "width": 0, "height": 0, "score": 0, "issues": [f"无法读取: {error}"]}
+
+
+def check_file_size(filepath: str) -> dict:
+    """检查文件大小。"""
+    size_kb = os.path.getsize(filepath) / 1024
+    issues = []
+    score = 2.0
+    if size_kb < MIN_FILE_SIZE_KB:
+        issues.append(f"文件过小 ({size_kb:.1f}KB < {MIN_FILE_SIZE_KB}KB), 可能空白或损坏")
+        score = 0
+    elif size_kb < 10:
+        issues.append(f"文件偏小 ({size_kb:.1f}KB), 信息量可能不足")
+        score = 1.0
+    return {"size_kb": round(size_kb, 1), "score": score, "issues": issues}
+
+
+def check_dimensions(filepath: str) -> dict:
+    """检查图片像素尺寸。"""
+    try:
+        image = Image.open(filepath)
+        width, height = image.size
+        issues = []
+        score = 1.0
+        if width < MIN_WIDTH or height < MIN_HEIGHT:
+            issues.append(f"尺寸过小 ({width}×{height})")
+            score = 0
+        return {"width": width, "height": height, "score": score, "issues": issues}
+    except Exception as error:
+        return {"width": 0, "height": 0, "score": 0, "issues": [f"无法读取尺寸: {error}"]}
+
+
+def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = None) -> dict:
+    """检查对应 .py 源码中的图表质量信号（正则启发式，加分制）。"""
+    issues: list[str] = []
+    score = 1.0
+    details: dict = {}
+
+    # 按相对路径/图名推断问题号
+    qnum = None
+    if rel_path:
+        match = re.search(r"问题(\d+)", rel_path.replace("\\", "/"))
+        if match:
+            qnum = match.group(1)
+    if qnum is None:
+        match = re.match(r"(?:fig|q|图|问题)(\d+)", figure_name)
+        if match:
+            qnum = match.group(1)
+    if qnum is None and solve_dir:
+        match = re.search(r"问题(\d+)", str(solve_dir).replace("\\", "/"))
+        if match:
+            qnum = match.group(1)
+
+    matched_sources: list[str] = []
+    if qnum:
+        qdir = os.path.join(solve_dir, f"问题{qnum}")
+        exact = os.path.join(qdir, f"问题{qnum}_求解.py")
+        if os.path.exists(exact):
+            matched_sources.append(exact)
+        elif os.path.isdir(qdir):
+            matched_sources.extend(
+                os.path.join(qdir, name) for name in sorted(os.listdir(qdir)) if name.endswith(".py")
+            )
+        for sub in ("公共模块", "核心理论"):
+            subdir = os.path.join(solve_dir, sub)
+            if os.path.isdir(subdir):
+                matched_sources.extend(
+                    os.path.join(subdir, name) for name in sorted(os.listdir(subdir)) if name.endswith(".py")
+                )
+
+    all_code = ""
+    if matched_sources:
+        for path in matched_sources:
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    all_code += handle.read()
+            except OSError:
+                continue
+    else:
+        for root, _, files in os.walk(solve_dir):
+            for name in files:
+                if name.endswith(".py") and "求解" in name:
+                    try:
+                        with open(os.path.join(root, name), "r", encoding="utf-8") as handle:
+                            all_code += handle.read()
+                    except OSError:
+                        continue
+        if not all_code:
+            # 没有源码不等于图画得差（可能是 Pillow/外部渲染/历史图）。
+            # 该维度按中性 2.0/3 计，并在报告里注明"未找到源码"，避免系统性误杀。
+            return {
+                "score": 2.0,
+                "source_missing": True,
+                "issues": ["未找到对应 Python 源码，标注完整性按中性 2.0/3 计"],
+                "details": {"source_missing": True},
+            }
+
+    details["matched_py"] = matched_sources[0] if matched_sources else None
+    details["matched_sources"] = matched_sources
+    # figure_style 模块不进随包（AGENTS.md 约定），仅作信息记录，不参与计分
+    details["uses_figure_style"] = "figure_style" in all_code
+
+    if re.search(r"save_figure|save_fig|savefig|to_png|write_png|imsave", all_code):
+        details["uses_save_figure"] = True
+        score += 0.5
+    else:
+        details["uses_save_figure"] = False
+        issues.append("未使用 save_figure() 规范保存图表")
+
+    if re.search(r"set_[xy]label|ylabel\s*=|xlabel\s*=|text_xy|draw_text", all_code):
+        details["has_axis_labels"] = True
+        score += 0.5
+    else:
+        details["has_axis_labels"] = False
+        issues.append("图可能缺少轴标签")
+
+    if "imshow" in all_code or "heatmap" in all_code:
+        if re.search(r"(ax\.text|annotate|heatmap_with_values)", all_code):
+            score += 0.5
+        else:
+            issues.append("热力图缺少数值标注")
+            score -= 0.5
+
+    cmaps_found = re.findall(r"cmap\s*=\s*['\"]([^'\"]+)['\"]", all_code)
+    details["cmaps_used"] = list(set(cmaps_found))
+    bad_cmaps = [cmap for cmap in cmaps_found if cmap not in RECOMMENDED_CMAPS and cmap not in {"gray", "Greys"}]
+    if bad_cmaps:
+        issues.append(f"非推荐 colormap: {bad_cmaps}")
+        score -= 0.5
+
+    red_patterns = r"#B85042|#EE6677|#CC3311|TERRACOTTA|terracotta|WARM\[0\]"
+    green_patterns = r"#7E9B7E|#228833|#117733|SAGE|sage|WARM\[1\]"
+    has_red = bool(re.search(red_patterns, all_code))
+    has_green = bool(re.search(green_patterns, all_code))
+    details["colorblind_safe"] = not (has_red and has_green)
+    if has_red and has_green:
+        issues.append("代码中同时使用红绿色, 可能色盲不友好")
+        score -= 1.0
+
+    score = max(0, min(3.0, score))
+    return {"score": round(score, 1), "issues": issues, "details": details}
+
+
+def check_background_color(filepath: str) -> dict:
+    """检查 PNG 背景色是否为纯白（采样四角 + 四边中点）。"""
+    try:
+        image = Image.open(filepath).convert("RGB")
+        array = np.array(image)
+        height, width = array.shape[:2]
+        corners = [
+            array[0, 0], array[0, width - 1], array[height - 1, 0], array[height - 1, width - 1],
+            array[0, width // 2], array[height - 1, width // 2], array[height // 2, 0], array[height // 2, width - 1],
+        ]
+        average_corner = np.mean(corners, axis=0)
+        red, green, blue = average_corner
+        issues: list[str] = []
+        if red >= 250 and green >= 250 and blue >= 250:
+            if red == 255 and green == 255 and blue == 255:
+                return {"is_pure_white": True, "dominant_bg": "#FFFFFF", "score": 1.0, "issues": []}
+            hex_color = f"#{int(red):02X}{int(green):02X}{int(blue):02X}"
+            issues.append(f"背景色为 {hex_color}（非纯白 #FFFFFF）, 可能为暖白底色")
+            return {"is_pure_white": False, "dominant_bg": hex_color, "score": 0.5, "issues": issues}
+        hex_color = f"#{int(red):02X}{int(green):02X}{int(blue):02X}"
+        return {"is_pure_white": False, "dominant_bg": hex_color, "score": 0.5, "issues": [f"背景色 {hex_color} 偏离白色较远"]}
+    except Exception as error:
+        return {"is_pure_white": False, "dominant_bg": "unknown", "score": 0, "issues": [f"背景色检查失败: {error}"]}
+
+
+def check_unicode_boxes(filepath: str) -> dict:
+    """信息性检查：极端像素（几乎纯黑/纯白）占比过高，疑似空白或字体方块。
+
+    这不是判别式检查（无法替代 OCR 识别 Unicode 方块），因此只在极端占比时
+    给出提示，不再把正常白底图误报为"疑似方块"。
+    """
+    try:
+        image = Image.open(filepath).convert("RGB")
+        array = np.array(image)
+        gray = np.mean(array, axis=2)
+        dark_ratio = float((gray < 10).sum()) / gray.size
+        white_ratio = float((gray > 245).sum()) / gray.size
+        extreme = dark_ratio + white_ratio
+        if extreme > 0.85:
+            return {
+                "has_boxes": True,
+                "ratio": round(extreme * 100, 1),
+                "score": 0,
+                "issues": [f"极端像素占比 {extreme * 100:.1f}%（疑似空白/损坏）"],
+            }
+        return {"has_boxes": False, "ratio": round(extreme * 100, 1), "score": 1.0, "issues": []}
+    except Exception as error:
+        return {"has_boxes": False, "ratio": 0, "score": 0, "issues": [f"像素检查失败: {error}"]}
+
+
+def generate_report(png_files: list[str], solve_dir: str, thresholds: dict | None = None) -> dict:
+    """生成完整审查报告。"""
+    min_dpi = float(get_threshold(thresholds, "figures", "minDpi", 300))
+    results = []
+    total_score = 0.0
+
+    for png_path in png_files:
+        name = os.path.basename(png_path)
+        rel_path = os.path.relpath(png_path, solve_dir)
+
+        dpi_info = check_dpi(png_path, min_dpi)
+        size_info = check_file_size(png_path)
+        dim_info = check_dimensions(png_path)
+        bg_info = check_background_color(png_path)
+        py_info = check_py_source(name, solve_dir, rel_path)
+        unicode_info = check_unicode_boxes(png_path)
+
+        layout_score = round((dpi_info["score"] + dim_info["score"] + bg_info["score"]) / 3, 1)
+        dim_scores = {
+            "标注完整性": round(py_info["score"], 1),
+            "配色科学性": 3.0 if py_info["details"].get("colorblind_safe", True) else 2.0,
+            "排版审美": layout_score,
+            "技术规范": round(size_info["score"], 1),
+        }
+        dim_scores["标注完整性"] = max(0, min(3, dim_scores["标注完整性"]))
+        dim_scores["配色科学性"] = max(0, min(3, dim_scores["配色科学性"]))
+        dim_scores["排版审美"] = max(0, min(2, dim_scores["排版审美"]))
+        dim_scores["技术规范"] = max(0, min(2, dim_scores["技术规范"]))
+
+        overall = round(sum(dim_scores.values()), 1)
+        total_score += overall
+
+        all_issues = (
+            dpi_info.get("issues", [])
+            + size_info.get("issues", [])
+            + dim_info.get("issues", [])
+            + bg_info.get("issues", [])
+            + py_info.get("issues", [])
+            + unicode_info.get("issues", [])
+        )
+        grade = "A" if overall >= 8 else ("B" if overall >= 6 else ("C" if overall >= 4 else "D"))
+        results.append(
+            {
+                "file": rel_path,
+                "name": name,
+                "overall": overall,
+                "grade": grade,
+                "dimensions": dim_scores,
+                "dpi": dpi_info.get("dpi_x", 0),
+                "size_kb": size_info.get("size_kb", 0),
+                "issues": all_issues,
+                "details": py_info.get("details", {}),
+            }
+        )
+
+    avg_score = round(total_score / len(results), 1) if results else 0
+    return {
+        "results": results,
+        "avg_score": avg_score,
+        "total_figures": len(results),
+        "min_dpi": min_dpi,
+        "grade_distribution": {
+            "A": sum(1 for item in results if item["grade"] == "A"),
+            "B": sum(1 for item in results if item["grade"] == "B"),
+            "C": sum(1 for item in results if item["grade"] == "C"),
+            "D": sum(1 for item in results if item["grade"] == "D"),
+        },
+    }
+
+
+def render_markdown(report: dict, solve_dir: str, min_score: float) -> str:
+    """生成 Markdown 报告（仅在 --report 时落盘）。"""
+    average_100 = round(report["avg_score"] * 10, 1)
+    lines = [
+        "# [CHART] 图表质量审查报告",
+        "",
+        f"**审查时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        f"**审查目录**: `{solve_dir}`",
+        f"**图表总数**: {report['total_figures']}",
+        f"**平均分**: {report['avg_score']}/10（{average_100:.0f}/100，达标线 {min_score:g}）",
+        "",
+        "## 等级分布",
+        "| 等级 | 数量 |",
+        "|------|------|",
+    ]
+    distribution = report["grade_distribution"]
+    for grade in ["A", "B", "C", "D"]:
+        lines.append(f"| {grade} | {distribution[grade]} |")
+    lines.append("")
+    gate_tier = "[脚本验证]"
+    gate_explain = (
+        "DPI/尺寸/文件大小: 确定性检查 | "
+        "源码分析(colormap/标注/配色): 基于正则模式匹配的启发式检查 | "
+        "极端像素: 像素分布分析"
+    )
+    if average_100 >= min_score:
+        lines.append(f"[PASS] **通过** {gate_tier} — 图表质量达标, 可以进入论文写作阶段")
+    elif average_100 >= max(0, min_score - 20):
+        lines.append(f"[WARN] **需改进** {gate_tier} — 图表质量一般, 建议修复后再进入 Phase 3")
+    else:
+        lines.append(f"[FAIL] **不通过** {gate_tier} — 图表质量不足, 必须修复后重新审查")
+    lines.extend(["", f"> [INFO] {gate_explain}", "", "## 逐图详情", ""])
+
+    for item in report["results"]:
+        marker = {"A": "[A]", "B": "[B]", "C": "[C]", "D": "[D]"}.get(item["grade"], "[?]")
+        lines.append(f"### {marker} {item['name']} — {item['overall']}/10 ({item['grade']})")
+        lines.append("")
+        lines.append(f"- **文件**: `{item['file']}`")
+        lines.append(f"- **DPI**: {item['dpi']:.0f} | **大小**: {item['size_kb']}KB")
+        lines.extend(["", "| 维度 | 得分 |", "|------|------|"])
+        for dim, score in item["dimensions"].items():
+            lines.append(f"| {dim} | {score} |")
+        lines.append("")
+        if item["issues"]:
+            lines.append("**问题清单**:")
+            for issue in item["issues"]:
+                lines.append(f"- {issue}")
+            lines.append("")
+
+    all_issues: list[str] = []
+    for item in report["results"]:
+        all_issues.extend(item["issues"])
+    if all_issues:
+        unique_issues = list(dict.fromkeys(all_issues))
+        lines.append(f"## [FIX] 待修复问题汇总 ({len(unique_issues)} 项)")
+        for index, issue in enumerate(unique_issues, 1):
+            lines.append(f"{index}. {issue}")
+    lines.extend(["", "---", "*报告由 check_figures.py 自动生成*"])
+    return "\n".join(lines)
+
+
+def _collect_pngs(root: Path, pattern: str) -> list[Path]:
+    """按扩展名/自定义 glob 递归收集图片（不依赖目录名）。"""
+    if pattern.replace("*", "").replace("/", "").lower() in {"", ".png"}:
+        return sorted(
+            path for path in root.rglob("*") if path.is_file() and path.suffix.lower() == ".png"
+        )
+    return sorted(path for path in root.rglob(pattern) if path.is_file())
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="图表质量自动审查（10 分制维度分，百分制门禁）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "默认递归收集目录下所有 *.png，不写任何文件；需要报告时用 --report。\n"
+            "达标线默认读 values/thresholds.json 的 figures.minAvgScore（百分制）。\n"
+            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（缺 Pillow/numpy）。"
+        ),
+    )
+    parser.add_argument("dir", nargs="?", help="待审查目录（如 求解/）")
+    parser.add_argument("--dir", dest="dir_option", help="待审查目录（与位置参数等价）")
+    parser.add_argument("--glob", default="*.png", help="相对目录的匹配模式（默认递归 *.png）")
+    parser.add_argument("--report", default=None, help="将 Markdown 报告写到该路径（默认不写）")
+    parser.add_argument("--min-score", type=float, default=None, help="百分制达标线（默认读 thresholds.json）")
+    parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
+    parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+    return parser
+
+
+def main() -> None:
+    """CLI 入口。"""
+    parser = _build_parser()
+    args = parser.parse_args()
+    target = args.dir or args.dir_option
+    if not target:
+        parser.print_help()
+        sys.exit(EXIT_INPUT)
+    root = Path(target)
+    if not root.is_dir():
+        payload = {"status": "error", "reason": f"目录不存在: {root}"}
+        if args.json:
+            print_json(payload)
+        else:
+            print(f"[FAIL] 目录不存在: {root}")
+        sys.exit(EXIT_INPUT)
+
+    png_files = _collect_pngs(root, args.glob)
+    if not png_files:
+        payload = {"status": "error", "reason": f"未找到匹配 {args.glob} 的图表: {root}"}
+        if args.json:
+            print_json(payload)
+        else:
+            print(f"[FAIL] 未找到匹配 {args.glob} 的图表: {root}")
+        sys.exit(EXIT_INPUT)
+
+    if not PIL_AVAILABLE:
+        payload = {
+            "status": "skipped",
+            "reason": f"缺少 Pillow/numpy，无法做图表质量检查: {PIL_IMPORT_ERROR}",
+            "total_figures": len(png_files),
+        }
+        if args.json:
+            print_json(payload)
+        else:
+            print(f"[SKIP] {payload['reason']}")
+            print("       安装: pip install Pillow numpy（离线见 requirements.txt 注释）")
+        sys.exit(EXIT_SKIP)
+
+    thresholds = load_thresholds(args.thresholds)
+    report = generate_report([str(path) for path in png_files], str(root), thresholds)
+    min_score = args.min_score
+    if min_score is None:
+        min_score = float(get_threshold(thresholds, "figures", "minAvgScore", 80))
+    average_100 = round(report["avg_score"] * 10, 1)
+    passed = average_100 >= min_score
+
+    report_path = None
+    if args.report:
+        report_path = Path(args.report)
+        if report_path.is_dir():
+            report_path = report_path / "图表质量报告.md"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        markdown = render_markdown(report, str(root), min_score)
+        with open(report_path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(markdown)
+
+    if args.json:
+        payload = {
+            "status": "ok",
+            **report,
+            "avg_score_100": average_100,
+            "min_score": min_score,
+            "passed": passed,
+            "report": str(report_path) if report_path else None,
+        }
+        print_json(payload)
+    else:
+        print(f"[SCAN] 扫描到 {len(png_files)} 张图")
+        distribution = report["grade_distribution"]
+        print(
+            "[CHART] 平均分: "
+            f"{report['avg_score']}/10（{average_100:.0f}/100，达标线 {min_score:g}） | "
+            f"A:{distribution['A']} B:{distribution['B']} C:{distribution['C']} D:{distribution['D']}"
+        )
+        if report_path:
+            print(f"[REPORT] 报告已保存: {report_path}")
+        print("[PASS] 图表质量达标" if passed else "[FAIL] 图表质量未达标")
+    sys.exit(EXIT_OK if passed else EXIT_FAIL)
+
+
+if __name__ == "__main__":
+    main()

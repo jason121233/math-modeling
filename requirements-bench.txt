@@ -1,0 +1,16 @@
+# dsh-ultramath APMCM 基准的可选依赖
+#
+# 结论先说：评测器本身（scripts/bench_apmcm.py、scripts/fetch_apmcm_corpus.py）
+# 只用 Python 标准库，装不装这些包都能跑。下面这些是“想跑得更全”时才需要。
+#
+# 安装（注意：本机沙箱下 pip 的临时解包会 PermissionError，见 benchmarks/README.md 的说明）：
+#   python -m pip install -r requirements-bench.txt
+
+# PDF 文本/页数提取：只在重建语料（把题面 PDF 抽成 .md、读论文写 meta）时需要。
+# 运行评测器、跑 --self-test、跑 fetch --check 都不需要它。
+pymupdf>=1.24
+
+# 图表门禁 check_figures.py 的依赖：缺 Pillow/numpy 时门禁返回 SKIP（bench 记 0 分不记通过），
+# 不会崩。装了才能真的给图打分（dpi/尺寸/配色/标注）。
+Pillow>=10.0
+numpy>=1.24

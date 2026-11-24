@@ -1,0 +1,188 @@
+{
+  "schema_version": "1.0",
+  "kind": "human_reference_scores",
+  "purpose": "人工盲评对照基线：将来把同一篇论文喂给三席 Agent 盲评，与这里的分数对比，衡量机器评审的偏差与稳定性。",
+  "rubric": "benchmarks/apmcm/rubric.json",
+  "rubric_version": "1.0",
+  "reviewer": "本仓库维护者（人工精读 PDF 全文，非模型打分）",
+  "reviewed_at": "2026-11-24",
+  "method": "只读论文本身（不读他人解题思路、不看奖项信息），按 rubric.json 三席权重逐维打分；每维必须附原文引文或页码；不取三席平均，按 floor/award 规则各自判定。",
+  "papers": [
+    {
+      "id": "2024B_apmcm24200636",
+      "file": "benchmarks/apmcm/awards/2024B_apmcm24200636.pdf",
+      "meta": "benchmarks/apmcm/awards/2024B_apmcm24200636.meta.json",
+      "year": 2024,
+      "problem": "B",
+      "team": "apmcm24200636",
+      "title_zh": "2024 年 B 题：高性能三合一室内空气设备的外形与尺寸优化（编者译名）",
+      "material_note": "组委会《参赛手册》选登节选：PDF 共 28 页，页脚为 Page N of 72；正文到 References（第 28 页）为止，附录（原第 29 页起）不在节选内。因此“可复现性”只能按节选可见内容判分。",
+      "seats": {
+        "A": {
+          "name": "旗舰通审",
+          "weights": {
+            "summary": 0.25,
+            "modeling": 0.25,
+            "results": 0.2,
+            "writing": 0.15,
+            "completeness": 0.15
+          },
+          "criteria": [
+            {
+              "name": "summary",
+              "weight": 0.25,
+              "score": 84,
+              "evidence": "摘要逐问给出最优尺寸与算法：“the optimal shape and size being a cube of 0.5m”“rectangular prism of 0.82m×0.92m×1.18m”“1.26m×0.2m×0.5m”“1.24m×1.24m×2.15m”，并点名 BFGS/SLSQP/Pareto。"
+            },
+            {
+              "name": "modeling",
+              "weight": 0.25,
+              "score": 84,
+              "evidence": "四问共用一套物理框架：气流用 Navier-Stokes（正文第 7–8 页推导热传导方程），净化用对流-扩散方程，加湿用 Fick 定律，最后以 Pareto 多目标整合，假设与目标函数链条完整。"
+            },
+            {
+              "name": "results",
+              "weight": 0.2,
+              "score": 84,
+              "evidence": "每问都给出可执行的尺寸结论并做了扰动检验：“Robustness testing showed minimal impact on purification under uneven pollutant distribution”（摘要）；加湿功率 100W→300W 步长 1W 扫过，结论“the humidification rate is almost no change”（第 24 页）。"
+            },
+            {
+              "name": "writing",
+              "weight": 0.15,
+              "score": 80,
+              "evidence": "小节命名统一（establishment and solution / inspection and analysis / Summary），目录清晰；但图仅 8 张、表 1 张，多数结果以文字给数，阅读效率一般。"
+            },
+            {
+              "name": "completeness",
+              "weight": 0.15,
+              "score": 80,
+              "evidence": "目录含 Introduction/analysis/assumptions/Symbol Description/Our Work/建模四问/evaluation/References/Appendix，交付结构齐全；但节选内未见代码与完整参数表（附录被截断）。"
+            }
+          ],
+          "weighted_total": 82.8,
+          "implied_tier": "pass",
+          "blockers": []
+        },
+        "B": {
+          "name": "创新与决策",
+          "weights": {
+            "summary": 0.15,
+            "modeling": 0.2,
+            "results": 0.15,
+            "innovation": 0.3,
+            "evidence": 0.2
+          },
+          "criteria": [
+            {
+              "name": "summary",
+              "weight": 0.15,
+              "score": 84,
+              "evidence": "摘要把四问的“模型 + 算法 + 尺寸结论”一次讲清，可直接据此判断方案优劣。"
+            },
+            {
+              "name": "modeling",
+              "weight": 0.2,
+              "score": 84,
+              "evidence": "从单目标（温度均匀性/净化效率/加湿量）递进到 Pareto 多目标，问题 4 用“non-dominant individuals can be excluded in the Pareto optimization process”给出多目标处理理由（第 24 页）。"
+            },
+            {
+              "name": "results",
+              "weight": 0.15,
+              "score": 84,
+              "evidence": "四问均落到具体尺寸（0.5m 立方体、0.82×0.92×1.18、1.26×0.2×0.5、1.24×1.24×2.15），并给三合一的模块高度区间，可直接用于设备设计。"
+            },
+            {
+              "name": "innovation",
+              "weight": 0.3,
+              "score": 78,
+              "evidence": "把空调/净化/加湿三套 PDE 统一到一台三合一设备并做 Pareto 折中，是有工程价值的组合创新；但各子模型仍是教科书方程 + 常规求解器（random search/finite difference/gradient descent/BFGS/SLSQP），没有提出新的建模机制或新算法。"
+            },
+            {
+              "name": "evidence",
+              "weight": 0.2,
+              "score": 72,
+              "evidence": "关键结论有数字支撑，但缺少与实验/商用 CFD 或文献基线的对照，也未给网格规模、收敛判据、边界条件；“Because the effect ...” 这类小标题下的推理多为定性表述。"
+            }
+          ],
+          "weighted_total": 79.8,
+          "implied_tier": "pass",
+          "blockers": []
+        },
+        "C": {
+          "name": "正确性可复现",
+          "weights": {
+            "correctness": 0.35,
+            "reproducibility": 0.25,
+            "summary": 0.1,
+            "modeling": 0.15,
+            "results": 0.15
+          },
+          "criteria": [
+            {
+              "name": "correctness",
+              "weight": 0.35,
+              "score": 74,
+              "evidence": "方程量纲与物理意义基本正确（热传导、对流-扩散、Fick 定律），但公式排版在多处丢符号（如 “Q = R T”“u/t = αΔu + F(t,x)” 的系数在 PDF 文本层不可读），且未给初边值条件与数值稳定性说明，无法逐式复核。"
+            },
+            {
+              "name": "reproducibility",
+              "weight": 0.25,
+              "score": 62,
+              "evidence": "节选内没有代码、没有完整参数表（房间取 5m×8m×3m，但材质、热源功率、净化器 CADR 等未系统列出），优化器只给名称不给超参数（仅加湿扫描给了 100W/1W/300W 的网格），第三方无法复跑。"
+            },
+            {
+              "name": "summary",
+              "weight": 0.1,
+              "score": 84,
+              "evidence": "摘要数字与正文结论一致（如 0.82m×0.92m×1.18m、1.26m×0.2m×0.5m 均在 6.2/6.3 节复现）。"
+            },
+            {
+              "name": "modeling",
+              "weight": 0.15,
+              "score": 84,
+              "evidence": "模型假设（室内空气为不可压缩理想气体）与目标函数、约束（体积上限）对应清楚，问题间复用关系明确。"
+            },
+            {
+              "name": "results",
+              "weight": 0.15,
+              "score": 84,
+              "evidence": "结果给到具体尺寸与模块高度区间，且用灵敏度曲线支撑“模型稳定”的结论，不是空口断言。"
+            }
+          ],
+          "weighted_total": 75.0,
+          "implied_tier": "pass",
+          "blockers": []
+        }
+      },
+      "decision": {
+        "rule": "rubric.json：任一席 <70 不通过；三席均 ≥85 才算 award；不取平均决定档位。",
+        "seats": {
+          "A": 82.8,
+          "B": 79.8,
+          "C": 75.0
+        },
+        "tier": "pass",
+        "award": false,
+        "note": "三席都过 floor(70)，但无人达到 award 线(85)；C 席最严，差在可复现性与可复核性。"
+      },
+      "reasons": [
+        "摘要密集给数：四问各自的最优形状与尺寸（0.5m 立方体、0.82m×0.92m×1.18m、1.26m×0.2m×0.5m、1.24m×1.24m×2.15m）全部写进 summary sheet，评审可一眼核对——这是它拿高分的第一原因。",
+        "物理框架统一且递进：气流(Navier-Stokes)→净化(对流-扩散)→加湿(Fick)→三合一(Pareto)，四问不是四个孤立模型，而是同一套 PDE 体系逐层叠加，建模维度给到 84。",
+        "做了真正的扰动检验而不是口头稳健：加湿功率从 100W 到 300W、步长 1W 扫描后给出“humidification rate is almost no change”，净化器也检验了污染物分布不均的情形，结果维度站得住。",
+        "可复现性明显偏弱（C 席 62）：节选内无代码、无完整参数表、无初边值条件与网格/收敛设置，优化器只报名字不报超参数，按 rubric 的 reproducibility 锚点只能落在 60–70 档。",
+        "结果缺外部对照（B 席 evidence 72）：没有与实验数据、商用 CFD 或文献基线比误差，也没有误差带/置信区间；‘模型准确’主要靠自洽的灵敏度曲线支撑，证据强度不足以冲 award 线。"
+      ],
+      "caveats": [
+        "节选只有前 28 页（of 72），附录与完整参数可能在未选登部分，本评分只对“可见内容”负责；若拿到全文，reproducibility 可能上调。",
+        "PDF 文本层把数学符号抽取成碎片（如 Q = RΔT 显示为 “Q R T”），correctness 维度因此偏保守；这是语料抽取限制，不是论文本身的排版问题。",
+        "这不是官方分数：组委会《参赛手册》全文检索不到“一等奖/特等奖/获奖”字样，本文件只是本仓库的人工对照基线。"
+      ]
+    }
+  ],
+  "how_to_compare": [
+    "把同一篇 PDF 交给三席 Agent（benchmarks/apmcm/rubric-prompts/seat-{a,b,c}.md），收集三份 JSON。",
+    "逐维比较 Agent 分与本文件 seats.<seat>.criteria[].score，统计平均绝对误差（MAE）与符号偏差（是否系统性偏松/偏严）。",
+    "把 Agent 的加权总分与 seats.<seat>.weighted_total 比较：误差 ≤5 分视为一致，>10 分要在报告里解释。",
+    "scripts/calibrate.py 只认 calibration.json 的 scores 字典，不看本文件；本文件是人工基线，用于事后核对，不参与 calibrate.py 的自动校准。"
+  ]
+}

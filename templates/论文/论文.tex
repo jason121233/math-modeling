@@ -1,0 +1,78 @@
+% UltraMath V12.2 — CUMCM 官方模板适配（多文件架构）
+% 基于 cumcmthesis.cls v2.7（官方 LaTeX 模板，已补字体降级链与 \cref 名称）
+% 编译：xelatex 论文.tex（跑两遍，第二遍才补齐交叉引用与参考文献）
+\documentclass[withoutpreface,bwprint]{cumcmthesis}
+
+% ===== 仅加载类文件未包含的宏包 =====
+% cumcmthesis.cls 已加载：ctex, geometry, amsmath, amssymb, bm, graphicx, float,
+%   array, longtable, booktabs, tabularx, multirow, bigstrut, bigdelim,
+%   cprotect, listings, xcolor, url, subcaption, caption, enumitem, ulem,
+%   calc, tocloft, appendix, etoolbox, hyperref, cleveref, indentfirst
+
+\usepackage[framemethod=TikZ]{mdframed}   % 带标题的边框盒子
+\usepackage{tikz}                          % 流程图
+\usetikzlibrary{arrows.meta, positioning, calc}
+
+% ===== TikZ 流程图样式 =====
+\tikzset{
+  box/.style={rectangle, draw, minimum width=3.2cm, minimum height=0.9cm, align=center},
+  arrow/.style={thick, -{Stealth}}
+}
+
+% ===== CUMCM 官方元数据（Writer 写作时替换为实际值） =====
+\title{论文标题}
+\tihao{A}                    % 题号：A / B / C / D / E
+\baominghao{000000000000}    % 12 位报名号
+\schoolname{XX大学}          % 学校全称（不含院系）
+\membera{队员A}              % 队员 1
+\memberb{队员B}              % 队员 2
+\memberc{队员C}              % 队员 3
+\supervisor{指导教师}         % 指导教师
+\yearinput{2026}             % 年
+\monthinput{09}              % 月
+\dayinput{05}                % 日
+
+\begin{document}
+
+% ===== 封面（\maketitle 自动生成，withoutpreface 模式下仅显示标题） =====
+\maketitle
+
+% ===== 摘要（环境由本文档生成，内容由 0.摘要.tex 提供） =====
+% ⛔ 不放目录页（CUMCM 2019+ 规则明确要求不设目录）
+% ⛔ 不做强制分页（除摘要独立成页外，正文各节自然接续，由类文件控制）
+\begin{abstract}
+% 摘要写作要求：首句点题 → 逐问给量化结果（示例："问题1的成本较基准方案下降 12.3%"）
+% → 末句给结论与推广价值。正文内容由 0.摘要.tex 提供。
+\input{0.摘要.tex}
+\end{abstract}
+
+% ===== 正文各章节 =====
+\input{1.问题重述.tex}
+\input{2.问题分析.tex}
+\input{3.模型假设.tex}
+\input{4.符号说明.tex}
+\input{5.模型建立求解.tex}
+% 第 6 节即「核心公式汇总与建模思路回顾」（必写，对应评分维度：建模能力 / 写作规范）
+\input{6.核心公式汇总.tex}
+\input{7.可行性分析.tex}
+\input{8.模型检验.tex}
+\input{9.评价改进.tex}
+
+% ===== 参考文献（GB/T 7714-2015 格式） =====
+% 下面 3 条是占位示例：正文 \cite 与 \bibitem 键一一对应，交付前整体替换为真实文献。
+% 正式论文建议 8-15 条，且每一条都在正文被引用；禁止 DOI 号与 \emph/\textbf/\textit。
+\begin{thebibliography}{99}
+% 期刊论文示例，使用时替换
+\bibitem{ref-journal} 作者. 题名[J]. 期刊名, 年, 卷(期): 起止页码.
+% 专著示例，使用时替换
+\bibitem{ref-book} 作者. 书名[M]. 出版地: 出版社, 年: 起止页码.
+% 标准/规范示例，使用时替换
+\bibitem{ref-standard} 标准编号. 标准名称[S]. 出版地: 出版社, 年.
+\end{thebibliography}
+
+% ===== 附录（页数不限，含完整可运行源码） =====
+\begin{appendices}
+\input{附录.tex}
+\end{appendices}
+
+\end{document}

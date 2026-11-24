@@ -1,0 +1,71 @@
+{
+  "name": "dsh-ultramath",
+  "version": "0.7.0",
+  "description": "UltraMath 数学建模竞赛多 Agent 求解插件（bundle）：用 cordis.patch.yml 的声明行提供 UltraMath 主控 + 4 个角色预设，并把 SKILL.md、模型库、论文模板、审稿脚本与阈值配置同步到 ~/.dsh/skills/ultramath/。纯 node 半侧，无浏览器 UI，不改 DSH 核心源码。",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "icon": "./icon.svg",
+  "license": "MIT",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "schemastery": "^3.18.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.1.0"
+  },
+  "files": [
+    "lib",
+    "skills/**",
+    "presets/**",
+    "cordis.patch.yml",
+    "dsh.plugin.json",
+    "icon.svg",
+    "locale/**",
+    "SKILL.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "AGENTS.md",
+    "templates/**",
+    "values/**",
+    "docs/**",
+    "scripts/check_*.py",
+    "scripts/review_loop/**",
+    "requirements.txt",
+    "scripts/test-lib.mjs",
+    "scripts/build-cordis-patch.mjs",
+    "scripts/check-host-contract.mjs"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Andiii208/dsh-ultramath.git"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "math-modeling",
+    "cumcm",
+    "mcm",
+    "apmcm",
+    "ultramath"
+  ],
+  "scripts": {
+    "check": "node scripts/validate-package.mjs --quiet",
+    "build": "node scripts/build-cordis-patch.mjs && node scripts/validate-package.mjs --quiet",
+    "prepack": "node scripts/validate-package.mjs --quiet",
+    "test": "node scripts/test-lib.mjs",
+    "check:host": "node scripts/check-host-contract.mjs",
+    "build:patch": "node scripts/build-cordis-patch.mjs"
+  }
+}
