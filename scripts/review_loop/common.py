@@ -73,15 +73,19 @@ def decode_bytes(data: bytes, encodings: Iterable[str] | None = None) -> str:
     """把子进程/文件字节解码为文本。
 
     UTF-8 优先：本包脚本自身已 ``reconfigure("utf-8")``，先试 UTF-8 才不会把
-    UTF-8 字节按 GBK 解成乱码；UTF-8 严格解码失败后，再依次试本地编码与 GBK，
-    最后用 UTF-8 replace 兜底（保证永不抛异常）。
+    UTF-8 字节按 GBK 解成乱码；UTF-8 严格解码失败后，先试 GB18030（兼容 GBK），
+    再试本地编码与 mbcs，最后用 UTF-8 replace 兜底（保证永不抛异常）。
+
+    GB 系编码必须排在 ``locale`` 之前：英文 Windows 上 ``getpreferredencoding()``
+    返回 cp1252，而单字节代码页几乎能"成功"解码任意字节，会把 GBK 中文静默解成
+    ``ÖÐÎÄÍ¨¹ý`` 这类乱码，且不抛异常。
     """
     if not data:
         return ""
     candidates: list[str] = []
     if encodings:
         candidates.extend(encodings)
-    candidates.extend(["utf-8", locale.getpreferredencoding(False) or "", "gbk", "mbcs"])
+    candidates.extend(["utf-8", "gb18030", "gbk", locale.getpreferredencoding(False) or "", "mbcs"])
     tried: set[str] = set()
     for encoding in candidates:
         if not encoding:

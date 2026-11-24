@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402
@@ -26,6 +27,13 @@ class DecodeBytesTests(unittest.TestCase):
     def test_gbk_decoded(self) -> None:
         # Windows 上子脚本若按 cp936 输出，旧版硬编码 utf-8 会解析失败
         self.assertEqual(common.decode_bytes("中文通过".encode("gbk")), "中文通过")
+
+    def test_gbk_decoded_when_locale_is_single_byte_codepage(self) -> None:
+        # 英文 Windows 的 locale.getpreferredencoding() 是 cp1252：单字节代码页能把
+        # 任意字节"成功"解码成乱码且不抛异常，故 GB 系编码必须排在 locale 之前。
+        with mock.patch.object(common.locale, "getpreferredencoding", return_value="cp1252"):
+            self.assertEqual(common.decode_bytes("中文通过".encode("gbk")), "中文通过")
+            self.assertEqual(common.decode_bytes("中文通过".encode("utf-8")), "中文通过")
 
     def test_empty_bytes(self) -> None:
         self.assertEqual(common.decode_bytes(b""), "")
