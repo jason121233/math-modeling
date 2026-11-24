@@ -19,13 +19,33 @@
   \end{tabular}
 \end{table}
 
-% \section{问题1求解程序}
-% \begin{lstlisting}[language=Python]
-% import numpy as np
-% ...
-% \end{lstlisting}
+% ⚠️ 下面是示例代码，用于展示 listings 的排版形态（等宽、灰底、蓝字关键字）。
+%    交付前替换为本队的真实程序；代码里的中文注释在部分发行版会缺字，
+%    若出现 "Missing character" 就把注释改成英文或注释掉。
+\section{问题1求解程序}
+\begin{lstlisting}[language=Python, caption={问题1：梯度下降求解线性规划}]
+import numpy as np
 
-% \section{问题2求解程序}
-% \begin{lstlisting}[language=Python]
-% ...
-% \end{lstlisting}
+def solve_lp(c, A, b, alpha=0.01, tol=1e-6, max_iter=200):
+    """Minimize c @ x subject to A @ x <= b, x >= 0 (projected gradient)."""
+    x = np.zeros(len(c))
+    for k in range(max_iter):
+        grad = c + A.T @ np.maximum(A @ x - b, 0)
+        x = np.maximum(x - alpha * grad, 0)          # projection onto x >= 0
+        if k and abs(c @ x - prev) < tol:            # stop when objective stalls
+            break
+        prev = c @ x
+    return x, c @ x, k
+
+if __name__ == "__main__":
+    rng = np.random.default_rng(42)
+    n, m = 12, 6
+    c = rng.uniform(2.0, 8.0, n)
+    A = rng.uniform(0.5, 2.0, (m, n))
+    b = np.full(m, 10.0)
+    x, obj, iters = solve_lp(c, A, b)
+    print(f"optimal cost = {obj:.4f}, iterations = {iters}")
+\end{lstlisting}
+
+% 如需按文件引入（推荐，避免正文过长）：
+% \lstinputlisting[language=Python, caption={问题2求解程序}]{code/问题2_求解.py}

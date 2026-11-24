@@ -281,6 +281,100 @@ class FormatCheckTests(unittest.TestCase):
         self.assertEqual(result["status"], "PASS", result["detail"])
 
 
+    def test_template_sample_prose_fails(self) -> None:
+        """摘要照抄模板示例段（含 12.3% 等编造数字）必须判 FAIL——format 会放行。"""
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\section{核心公式汇总}\n\\begin{abstract}误差 12.3\\%\\end{abstract}\n"
+                "资源受限条件下的生产调度是运筹学中的重要课题。\n",
+            )
+            result = verify_all.check_placeholder(paper)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("摘要仍是模板示例段", result["detail"])
+
+    def test_example_number_marker_fails(self) -> None:
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\begin{abstract}误差 3.2\\%\\end{abstract}\n"
+                "得最优总成本 $Z^*$（示例数值，替换为实际结果）。\n",
+            )
+            result = verify_all.check_placeholder(paper)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("示例数值", result["detail"])
+
+    def test_template_comments_are_not_placeholders(self) -> None:
+        """模板里保留的讲解注释不算残留，只看渲染出来的文字。"""
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "% ⚠️ 下面是示例正文，交付前整段替换。\n"
+                "\\section{核心公式汇总}\n\\begin{abstract}误差 3.2\\%\\end{abstract}\n"
+                "本文基于真实数据得到误差 3.2\\%。\n",
+            )
+            result = verify_all.check_placeholder(paper)
+        self.assertEqual(result["status"], "PASS", result["detail"])
+
+    def test_ellipsis_placeholder_fails(self) -> None:
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\begin{abstract}误差 3.2\\%\\end{abstract}\n可看出瓶颈资源集中在……\n",
+            )
+            result = verify_all.check_placeholder(paper)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("省略号占位", result["detail"])
+
+    def test_fake_reference_author_fails(self) -> None:
+        """参考文献留着「张某某」就交，等于引用了不存在的文献。"""
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\begin{abstract}误差 3.2\\%\\end{abstract}\n"
+                "\\begin{thebibliography}{99}\\bibitem{a} 张某某. 题名[J]. 刊名, 2023.\n"
+                "\\end{thebibliography}\n",
+            )
+            result = verify_all.check_placeholder(paper)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("参考文献作者仍是模板占位", result["detail"])
+
+    def test_placeholder_figure_box_fails(self) -> None:
+        """图 2 那种空框占位（标题写"示例占位，替换为实际图片"）必须拦。"""
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\begin{abstract}误差 3.2\\%\\end{abstract}\n"
+                "\\begin{figure}\\fbox{占位图：敏感性龙卷风图}\n"
+                "\\caption{参数敏感性龙卷风图（示例占位，替换为实际图片）}\n\\end{figure}\n",
+            )
+            result = verify_all.check_placeholder(paper)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("图片仍是占位空框", result["detail"])
+        # 三条字面量命中同一文件同一原因，去重后只报一条。
+        self.assertEqual(result["detail"].count("图片仍是占位空框"), 1)
+
+    def test_step_grid_fails_but_single_step_passes(self) -> None:
+        """步骤1…9 九宫格没改要拦；正文里只提一个"步骤1"不算占位。"""
+        with support.temp_dir() as tmp:
+            grid = self._paper(
+                tmp,
+                "\\begin{abstract}误差 3.2\\%\\end{abstract}\n"
+                "\\node{步骤1}; \\node{步骤2}; \\node{步骤3}; \\node{步骤9}\n",
+            )
+            result = verify_all.check_placeholder(grid)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("流程图仍是模板占位", result["detail"])
+
+        with support.temp_dir() as tmp:
+            single = self._paper(
+                tmp,
+                "\\begin{abstract}误差 3.2\\%\\end{abstract}\n求解按步骤1、步骤2依次进行。\n",
+            )
+            result = verify_all.check_placeholder(single)
+        self.assertEqual(result["status"], "PASS", result["detail"])
+
+
 class WorkspaceResolutionTests(unittest.TestCase):
     """root/problem 与 root 自身即项目目录两种布局都要认。"""
 

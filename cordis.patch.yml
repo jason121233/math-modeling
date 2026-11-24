@@ -508,7 +508,7 @@
                 - AI 味：平均分 ≥80
 
                 ## 模板与工具
-                - 论文模板（随包 SKILL_ROOT/templates/论文/，多文件架构，基于官方 cumcmthesis.cls v2.6）：
+                - 论文模板（随包 SKILL_ROOT/templates/论文/，多文件架构，基于官方 cumcmthesis.cls v2.7）：
                   - 论文.tex 外壳（preamble + \input{} 链，不改动）
                   - 0.摘要.tex ~ 9.评价改进.tex 各章节子文件
                 - 类文件 cumcmthesis.cls（XeLaTeX 编译）

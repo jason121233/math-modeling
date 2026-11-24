@@ -1,4 +1,4 @@
-"""确定性验证门 — 编译/代码可跑/格式/图表/AI味/数字一致 → 机器可读 JSON。
+"""确定性验证门 — 编译/代码可跑/格式/占位/图表/AI味/数字一致 → 机器可读 JSON。
 
 评审循环的"证据基线":BLOCK/MAJOR finding 的证据命令、每轮修复后的强制复验,
 都以本门为准。只读现有产物,不修改任何文件。
@@ -68,7 +68,35 @@ _FAILED_STATUSES = {"FAIL", "ERROR"}
 # 其它项（format/ai_taste/numbers/code/figures）缺产物一律记 missing 阻断。
 _DEFAULT_ALLOWED_MISSING = frozenset({"compile"})
 
-_CHECK_IDS = ("compile", "code", "format", "figures", "ai_taste", "numbers")
+_CHECK_IDS = ("compile", "code", "format", "placeholder", "figures", "ai_taste", "numbers")
+
+# 模板自带的示例正文与占位标记。只匹配"渲染出来"的文字——注释已被
+# strip_tex_comments 剥掉，所以模板里保留的讲解注释不会误报。
+# 为什么要单独一门：模板为了让"打开即能编译"自带了示例正文，示例里的
+# 12.3%/82.1% 之类数字会让 format 的"摘要含数值"判定直接通过，论文看着
+# 有数据、其实是编的。这类残留必须在交付前被拦下。
+_PLACEHOLDER_MARKERS: tuple[tuple[str, str], ...] = (
+    ("论文标题", "标题仍是模板占位"),
+    ("关键词1", "关键词仍是模板占位"),
+    ("示例数值", "正文仍标注示例数值"),
+    ("替换为实际结果", "正文仍保留替换提示"),
+    ("……", "正文仍留省略号占位"),
+    ("资源受限条件下的生产调度是运筹学中的重要课题", "摘要仍是模板示例段"),
+    ("制造业普遍采用多品种、小批量的生产方式", "问题重述仍是模板示例段"),
+    ("本文建立的线性规划模型在结构清晰性与可求解性方面", "模型评价仍是模板示例段"),
+    ("本文模型可推广至【", "推广场景仍是占位"),
+    ("【描述该问题要求做什么】", "问题提出仍是占位"),
+    ("占位图", "图片仍是占位空框"),
+    ("示例占位", "图片仍是占位空框"),
+    ("替换为实际图片", "图片仍是占位空框"),
+    ("张某某", "参考文献作者仍是模板占位"),
+    ("李某某", "参考文献作者仍是模板占位"),
+    ("王某某", "参考文献作者仍是模板占位"),
+)
+
+# 流程图占位：模板画的是「步骤1…步骤9」九宫格。单看一个"步骤1"可能是正文里
+# 的正常表述，同时出现 3 个以上才算没改图。
+_STEP_RE = re.compile(r"步骤\s*([1-9])")
 
 
 def default_scripts_dir() -> Path:
@@ -356,6 +384,42 @@ def check_format(paper_dir: Path) -> dict[str, Any]:
     return {"id": "format", "status": status, "detail": "; ".join(issues) or "格式合规"}
 
 
+def check_placeholder(paper_dir: Path) -> dict[str, Any]:
+    """占位残留：模板自带的示例正文/占位标记不得出现在交付论文里。
+
+    与 ``format`` 分开成一门，是因为两者的失败性质不同：format 管"格式像不像
+    论文"，本门管"内容是不是真的"。示例数字能骗过 format 的"摘要含数值"，
+    却骗不过这里——命中即 FAIL，并指出改哪一处。
+    """
+    main = (paper_dir / "论文.tex").resolve()
+    if not main.is_file():
+        return {"id": "placeholder", "status": "N/A", "detail": "无 论文.tex"}
+
+    hits: list[str] = []
+    seen: set[tuple[str, str]] = set()
+
+    def report(name: str, reason: str) -> None:
+        key = (name, reason)
+        if key in seen:
+            return
+        seen.add(key)
+        hits.append(f"{name}: {reason}")
+
+    for path in collect_tex_files(paper_dir):
+        text = strip_tex_comments(read_text(path))
+        for literal, reason in _PLACEHOLDER_MARKERS:
+            if literal in text:
+                report(path.name, reason)
+        steps = sorted({int(value) for value in _STEP_RE.findall(text)})
+        if len(steps) >= 3:
+            report(path.name, f"流程图仍是模板占位（步骤{steps[0]}–{steps[-1]}）")
+
+    detail = "; ".join(hits[:6]) if hits else "无占位残留"
+    if len(hits) > 6:
+        detail += f" …(+{len(hits) - 6})"
+    return {"id": "placeholder", "status": "FAIL" if hits else "PASS", "detail": detail}
+
+
 
 def _has_png(directory: Path) -> bool:
     """按扩展名递归判断是否含 PNG（不要求目录名含"图片"）。"""
@@ -591,7 +655,7 @@ def verify_all(
     thresholds: dict[str, Any] | None = None,
     thresholds_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """汇总六类检查为机器可读结果。"""
+    """汇总七类检查为机器可读结果。"""
     workspace = resolve_workspace(root, problem)
     paper_dir = workspace / "论文"
     solve_dir = workspace / "求解"
@@ -601,6 +665,7 @@ def verify_all(
         check_compile(paper_dir, resolved_scripts, resolved_thresholds),
         check_code(workspace),
         check_format(paper_dir),
+        check_placeholder(paper_dir),
         check_figures(resolved_scripts, solve_dir, resolved_thresholds),
         check_ai_taste(resolved_scripts, paper_dir, resolved_thresholds),
         check_numbers(workspace, paper_dir, resolved_thresholds),

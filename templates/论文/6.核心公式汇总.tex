@@ -14,12 +14,18 @@
 
 \subsection{问题2核心公式}
 % 与 5.2 的推导顺序保持一致；公式较多时只列核心式，其余注明"见式(...)"
+% 下面 3 条是示例（问题2 为双目标加权模型），交付前替换为本题的真实公式。
 \begin{enumerate}[label=(\arabic*),leftmargin=3em]
-  \item ……（例：目标函数、约束条件、求解迭代式各一条）
+  \item 双目标：$\displaystyle \min F = \bigl(w_1 \hat{Z} + w_2 (1 - \hat{U})\bigr)$，其中 $w_1 + w_2 = 1$；
+  \item 目标归一化：$\displaystyle \hat{Z} = \frac{Z - Z^{\min}}{Z^{\max} - Z^{\min}}$，
+        $\displaystyle \hat{U} = \frac{U - U^{\min}}{U^{\max} - U^{\min}}$；
+  \item 弹性工时约束：$\displaystyle \sum_{i=1}^{n} a_{ij} x_i \le b_j + s_j$，$0 \le s_j \le \Delta b_j$。
 \end{enumerate}
 
 \subsection{建模思路回顾}
 针对问题1，首先以\cref{eq:obj}刻画成本最小化目标，以\cref{eq:constr}描述资源与
-非负约束，再按\cref{eq:lr}迭代求解；针对问题2，在问题1模型的基础上引入……机制，
-最后通过……完成全部问题的求解。
+非负约束，再按\cref{eq:lr}迭代求解；针对问题2，在问题1模型的基础上引入弹性工时与
+资源利用率双目标，用线性加权把双目标化为单目标，使折中方案在同一量纲下可比；
+针对问题3，用单因素扰动检验前两问所得方案对参数变化的稳健性。三问的结论最终
+落在"成本—利用率"这一对指标上，构成完整的建模链条。
 % 3-5 句串讲完整链路：问题1怎么建模 → 怎么解 → 问题2如何在其上扩展 → 结论落在哪个指标

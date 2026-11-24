@@ -13,6 +13,9 @@
 \usepackage{tikz}                          % 流程图
 \usetikzlibrary{arrows.meta, positioning, calc}
 
+% 中文论文里 listings 默认标题是英文 "Listing 1"，与"图 1 / 表 1"不统一。
+\renewcommand{\lstlistingname}{代码}
+
 % ===== TikZ 流程图样式 =====
 \tikzset{
   box/.style={rectangle, draw, minimum width=3.2cm, minimum height=0.9cm, align=center},
@@ -59,15 +62,16 @@
 \input{9.评价改进.tex}
 
 % ===== 参考文献（GB/T 7714-2015 格式） =====
-% 下面 3 条是占位示例：正文 \cite 与 \bibitem 键一一对应，交付前整体替换为真实文献。
+% 下面 3 条是**格式示例**（作者与刊名为占位，不是真实文献）：正文 \cite 与 \bibitem 键
+% 一一对应，交付前必须整体替换为真实文献。
 % 正式论文建议 8-15 条，且每一条都在正文被引用；禁止 DOI 号与 \emph/\textbf/\textit。
 \begin{thebibliography}{99}
-% 期刊论文示例，使用时替换
-\bibitem{ref-journal} 作者. 题名[J]. 期刊名, 年, 卷(期): 起止页码.
-% 专著示例，使用时替换
-\bibitem{ref-book} 作者. 书名[M]. 出版地: 出版社, 年: 起止页码.
-% 标准/规范示例，使用时替换
-\bibitem{ref-standard} 标准编号. 标准名称[S]. 出版地: 出版社, 年.
+% 期刊论文：作者. 题名[J]. 刊名, 年, 卷(期): 起止页码.
+\bibitem{ref-journal} 张某某, 李某某. 资源受限条件下多品种生产调度模型研究[J]. 运筹与管理, 2023, 32(4): 112-118.
+% 专著：作者. 书名[M]. 版次. 出版地: 出版社, 年: 起止页码.
+\bibitem{ref-book} 王某某. 数学建模与求解方法[M]. 3版. 北京: 高等教育出版社, 2021: 45-52.
+% 标准：标准编号. 标准名称[S]. 出版地: 出版社, 年.
+\bibitem{ref-standard} GB/T 6379.2—2004 测量方法与结果的准确度(正确度与精密度)[S]. 北京: 中国标准出版社, 2004.
 \end{thebibliography}
 
 % ===== 附录（页数不限，含完整可运行源码） =====
