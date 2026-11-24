@@ -49,6 +49,7 @@ from review_loop.common import (  # noqa: E402
     setup_stdio,
     threshold_source,
 )
+from review_loop.consistency import check_consistency  # noqa: E402
 
 setup_stdio()
 
@@ -68,7 +69,7 @@ _FAILED_STATUSES = {"FAIL", "ERROR"}
 # 其它项（format/ai_taste/numbers/code/figures）缺产物一律记 missing 阻断。
 _DEFAULT_ALLOWED_MISSING = frozenset({"compile"})
 
-_CHECK_IDS = ("compile", "code", "format", "placeholder", "figures", "ai_taste", "numbers")
+_CHECK_IDS = ("compile", "code", "format", "placeholder", "figures", "ai_taste", "numbers", "consistency")
 
 # 模板自带的示例正文与占位标记。只匹配"渲染出来"的文字——注释已被
 # strip_tex_comments 剥掉，所以模板里保留的讲解注释不会误报。
@@ -655,7 +656,7 @@ def verify_all(
     thresholds: dict[str, Any] | None = None,
     thresholds_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """汇总七类检查为机器可读结果。"""
+    """汇总八类检查为机器可读结果。"""
     workspace = resolve_workspace(root, problem)
     paper_dir = workspace / "论文"
     solve_dir = workspace / "求解"
@@ -669,6 +670,7 @@ def verify_all(
         check_figures(resolved_scripts, solve_dir, resolved_thresholds),
         check_ai_taste(resolved_scripts, paper_dir, resolved_thresholds),
         check_numbers(workspace, paper_dir, resolved_thresholds),
+        check_consistency(paper_dir, resolved_thresholds, workspace),
     ]
     report = summarize_checks(checks, soft, allow_missing)
     report.update(

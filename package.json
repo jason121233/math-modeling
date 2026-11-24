@@ -1,6 +1,6 @@
 {
   "name": "dsh-ultramath",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "UltraMath 数学建模竞赛多 Agent 求解插件（bundle）：用 cordis.patch.yml 的声明行提供 UltraMath 主控 + 4 个角色预设，并把 SKILL.md、模型库、论文模板、审稿脚本与阈值配置同步到 ~/.dsh/skills/ultramath/。纯 node 半侧，无浏览器 UI，不改 DSH 核心源码。",
   "type": "module",
   "main": "lib/index.js",

@@ -57,7 +57,7 @@ Phase 0 框架 → Phase 1 推导 → Phase 2 逐题编码 → Phase 2.5 独立�
 
 **阈值以 `$SKILL_ROOT/values/thresholds.json` 为准**（本表数值与之一致；两者冲突时以该文件为唯一来源）。门禁未过不得进下一阶段；回退只修问题，不重做全新推导。进度维护在 `求解/进度.md`。
 
-**一键跑确定性门禁**（在 `PROJECT_ROOT` 内执行；覆盖编译日志、代码、格式与交叉引用、占位残留、图表、AI 味、数字一致性七项）：
+**一键跑确定性门禁**（在 `PROJECT_ROOT` 内执行；覆盖编译日志、代码、格式与交叉引用、占位残留、图表、AI 味、数字一致性、跨位置一致性八项）：
 
 ```
 # 产物直接在 PROJECT_ROOT 下（求解/、论文/）
@@ -69,6 +69,8 @@ python "$SKILL_ROOT/scripts/review_loop/verify_all.py" 2026A --root ..
 `--json` 出机器可读报告；`--soft figures` 把缺依赖项的 FAIL 降级为 WARN；`--allow-missing compile` 显式豁免某一项（默认只豁免 `compile`，因为没有 TeX 时编译不出 PDF 是环境事实，论文侧由 `论文.pdf` 是否存在单独兜底）。
 
 > ⚠️ `placeholder` 是专门防"模板示例没改就交"的：模板自带的示例正文里有 12.3%、82.1% 这类**编造数字**，`format` 的"摘要含数值"会被它们骗过，`placeholder` 不会。命中时逐条报出文件与原因，按提示把示例段整段替换为真实结果。
+
+> ⚠️ `consistency` 防的是"数字都对、但两处不是同一个数"：① `full/fully/100%/全部/完全` 与 0–95% 的百分数同句（把 50.07% 说成 full electrification）；② `from A to B (C, P%)` 的端点、差值、降幅不闭合（改了 A 忘了 C）；③ 表格/引文上方 `% frozen-source: <path> sha256:<64hex>` 与源文件哈希不一致（表还是旧副本）；④ `quote` 块含 ≥3 个数字却没声明溯源（手抄引文与生成文件分叉）；⑤ `letter_claims.csv` / `表18_信函数字核对.csv` 的"信中数字"与冻结键取值不符；⑥ 含 ≥12 个数字的表格必须声明来源——可溯源写 `frozen-source: <path> sha256:<hex>`，手填写 `frozen-source: manual`，两者都没有即 FAIL（重算后最容易忘的就是表）。溯源码用 `python "$SKILL_ROOT/scripts/freeze_stamp.py" 求解/问题2/结果/表5_十年预测.csv` 生成，粘在 `\begin{table}` / `\begin{quote}` 上一行；能整段嵌入生成文件的，优先 `\lstinputlisting` 而不是手抄。
 
 **退出码**：`0` 全过 / `1` 有阻断项（含 `missing`：交付清单里的必备产物缺失）/ `2` 参数或工作区错误 / `3` 缺依赖导致部分检查未验证。**`3` 不是通过**——必须人工复核或装齐依赖后重跑，CI 里不得把 3 并进成功。
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3 (2026-11-24)
+
+- **feat(gate)**: 新增 `consistency` 检查（`verify_all` 由七项扩为八项），把"单个数字都对、两处不是同一个数"变成可判定规则。六个判据：① 绝对化措辞（`full/fully/complete/100%/全部/完全/彻底`）与 0–95% 的百分数同句即 FAIL——把存量电动化率 50.07% 称作 "full electrification" 属此类；② 区间算术自洽，`from A to B (C, P%)` 必须满足 `C≈A−B` 且 `P≈C/A`（容差 0.5%，可在 `values/thresholds.json` 调），端点手改、旧数残留都会露出来；③ 生成物溯源，表/引文上方 `% frozen-source: <path> sha256:<64hex>` 的哈希必须与源文件当前内容一致，源更新而段未重生成即 FAIL；④ 手抄引文，`quote` 块含 ≥3 个带千分位/小数的数却无溯源声明即 FAIL（提示改用 `\lstinputlisting`）；⑤ `letter_claims.csv` / `表18_信函数字核对.csv` 的"信中数字"必须与冻结键取值一致（覆盖"信里印 133,284、产物是 134,827.6"这类过期副本）；⑥ 数字表格强制溯源，含 ≥12 个数的表格必须写 `frozen-source: <path> sha256:<hex>` 或 `frozen-source: manual`，两者皆无即 FAIL——表是重算后最容易被忘掉的一块。新增 `scripts/freeze_stamp.py` 生成溯源码；新增 21 项回归测试；APMCM 自检维持 100.0 vs 26.9（新检查不参与基准计分，基线未漂移）。
+- **fix(encoding)**: `decode_bytes` 的解码顺序改为 utf-8 → gb18030 → gbk → locale → mbcs。原先把 `locale.getpreferredencoding()`（英文 Windows 为 cp1252）排在 GBK 之前，单字节代码页会把任意字节"成功"解码，GBK 中文被静默变成乱码且不抛异常；补 locale=cp1252 的回归测试。
+- **fix(console)**: `bench_apmcm.py` 自检入口补 `setup_stdio()`，cp1252 控制台不再因 `print` 中文表头而 `UnicodeEncodeError`；新增以 `PYTHONIOENCODING=cp1252` 跑完整自检的回归测试。
+- **ci**: Windows runner 补装 `pnpm@10`（`real-dsh` 作业此前因无 pnpm 直接 exit 127）；测试读取子进程输出改为 bytes 后自行 UTF-8 解码，避免 `text=True` 在 cp1252 下解 UTF-8 失败。GitHub Actions 三作业（ubuntu / windows / Real DSH）全绿。
+
 ## 0.7.2 (2026-11-24)
 
 - **feat(gate)**: 新增 `placeholder` 检查（`verify_all` 由六项扩为七项），拦截"模板示例没改就交"。模板为了让"打开即能编译"自带了示例正文，其中的 12.3% / 82.1% / 1\,864 等数字是编造的，而 `format` 的"摘要含数值"会被它们骗过；`placeholder` 只匹配渲染文字（注释已剥离），命中即 FAIL 并逐条报出文件与原因。覆盖六类残留：标题/关键词占位、示例正文段、`示例数值` 标记、省略号、流程图"步骤1–9"九宫格（需 ≥3 个才判，避免误伤正文）、`占位图` 空框、参考文献"张某某"类假作者。同一文件同一原因去重，避免重复条目挤占输出。新增 7 项回归测试。

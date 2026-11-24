@@ -28,5 +28,12 @@
   "numbers": {
     "maxMismatch": 0,
     "note": "摘要/正文/结论/表格中的关键数字必须与 冻结数字.json 完全一致"
+  },
+  "consistency": {
+    "absoluteMaxPercent": 95,
+    "arithmeticTolerancePct": 0.5,
+    "quoteNumberThreshold": 3,
+    "tableStampMinNumbers": 12,
+    "note": "绝对化措辞不得与 <95% 的数值同句；from A to B (C, P%) 须满足 C≈A−B、P≈C/A；frozen-source 的 sha256 必须与源文件一致；≥3 个数的引文须声明溯源或改用 \\lstinputlisting；≥12 个数的表格须声明 frozen-source（可带 sha256）或 manual"
   }
 }
