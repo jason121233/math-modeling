@@ -6,14 +6,16 @@
 
 ### 行为变化（升级必读）
 
-- **feat(ai_taste-en)**: `check_ai_taste.py` 中英文都判定，按正文自动选语言。中文 ≥200 字（`CJK_MIN_CHARS`）走原中文规则（词表/句式/模板/段落均未改）；否则拉丁词 ≥200（`LATIN_MIN_WORDS`）走新增的英文四类规则——AI 套话（24 条固定短语，每命中 −6、单类上限 −60，刻意不收 robust / holistic / leverage 这类合法学术词）、句首连接词堆叠（moreover / furthermore / additionally 等 8 次内不扣、超出每次 −2、上限 −20）、句式重复（句首 4 词重复 ≥3 次 −3、整句原样重复 ≥2 次 −6、上限 −45）、段落过于均匀（≥3 段且每段 ≥25 词时词数标准差 <15 判 −20）。两者都不足才 SKIP（退出码 3，原因"正文过短"）。
+- **feat(ai_taste-en)**: `check_ai_taste.py` 中英文都判定，按正文自动选语言。中文 ≥200 字（`CJK_MIN_CHARS`）且占主导（按 1 字≈3 词折算后仍多于英文词数）走原中文规则（词表/句式/模板/段落均未改）；否则拉丁词 ≥200（`LATIN_MIN_WORDS`）走新增的英文四类规则——AI 套话（24 条固定短语，每命中 −6、单类上限 −60，刻意不收 robust / holistic / leverage 这类合法学术词）、句首连接词堆叠（moreover / furthermore / additionally 等 8 次内不扣、超出每次 −2、上限 −20）、句式重复（句首 4 词重复 ≥3 次 −3、整句原样重复 ≥2 次 −6、上限 −45）、段落过于均匀（≥3 段且每段 ≥25 词时词数标准差 <15 判 −20）。两者都不足才 SKIP（退出码 3，原因"正文过短"）。新增 `--language auto|zh|en` 强制规则集（强制仍受最短正文约束）。
+- **fix(ai_taste-language)**: 混合语言按**主导语言**判定，不再"中文过 200 字即中文"。英文论文夹 250 字中文图注/附录时，旧逻辑会整体走中文词表——英文正文一条规则都不跑，空洞 PASS 100；现在要求中文 ≥200 字**且** `中文字数 × 3 ≥ 英文词数` 才判中文。
+- **fix(ai_taste-paragraph)**: `extract_prose_en` 保留空行段落边界、段内硬换行并空格。此前空行被丢弃，整篇并成一段，"段落过于均匀"在 CLI 路径永不触发（只有直接调用检查函数才会命中）。
 - **breaking(ai_taste-scope)**: 英文论文不再默认 SKIP。0.7.4 下"英文 → 退出码 3 → `--soft ai_taste`"的交付口径作废：英文正文 ≥200 词即参与打分，干净学术文本 index=0 / quality=100，套话密集文本可低至 26。JSON 顶层 `language` 由字符串改为 `{"code","cjk_chars","latin_words"}`（旧 `cjk_chars` 字段保留），每个文件新增 `words`，多文件权重中文按字、英文按词。
 - **fix(gates-soft)**: `gates.py paper` 新增 `--soft`（可重复），透传给 `verify_all` 与摘要，退出码与 `verify_all --soft` 完全一致；非 paper 门禁传 `--soft` 直接退出码 2（"`--soft` 仅 paper 门支持；其余门禁请直接修好，或用 verify_all 显式降级"），不再静默忽略。修复"同一工作区 `verify_all --soft ai_taste`=0 而 `gates.py paper`=3"的双入口不一致。
 - **docs/presets**: `SKILL.md`、`README.md` 门禁表、`presets/ultramath`、`presets/ultramath-reviewer`、`verify_all` docstring 与 `docs/TROUBLESHOOTING.md` 第 13 条同步"中英文均判定、正文过短才 SKIP、paper 门支持 `--soft`"。
 
 ### 测试
 
-- `test_check_ai_taste.py` 20 项：英文必须 SKIP 的旧断言替换为干净英文应通过（≥80）、套话英文应失败（<80）、英文过短仍退出 3；中文用例全部保留（另含 `--dir` 与文件列表互斥）。
+- `test_check_ai_taste.py` 24 项：英文必须 SKIP 的旧断言替换为干净英文应通过（≥80）、套话英文应失败（<80）、英文过短仍退出 3；新增混合语言主导判定、`--language` 强制不豁免最短正文、`extract_prose_en` 保留空行后段落规则真正命中；中文用例全部保留（另含 `--dir` 与文件列表互斥）。
 - `test_gates.py` 27 项：新增 `test_soft_ai_taste_lowers_exit_code_to_zero`（SKIP 仍是 SKIP、仅不阻断、退出码 0）与 `test_cli_soft_is_scoped_to_paper_gate`（paper 0 / framework 2）。
 
 ## 0.7.4 (2026-11-25)

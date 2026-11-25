@@ -31,6 +31,10 @@ v0.7.5 新增:
   从此参与 ``verify_all`` / ``gates.py paper`` 判定，不再需要默认 ``--soft ai_taste``。
   英文词表只收"几乎只在生成式文本里高密度出现"的套话，不收 robust / holistic /
   leverage 这类在技术写作中合法的词，避免误伤正常论文。
+- 英文段落按**空行**分段、段内硬换行并空格；此前 extract_prose_en 丢弃空行，整篇
+  并成一段，"段落过于均匀"规则在 CLI 路径永不触发（已修）。
+- 混合语言按**主导语言**判定（中文 ≥200 字且 1 字≈3 词折算后仍占优才判中文），
+  英文论文夹中文图注不再被整体判成中文而空洞通过；``--language auto|zh|en`` 可强制。
 
 退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（正文过短，无足够文本评估——跳过不是通过）。
 """
@@ -121,6 +125,9 @@ _LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
 # 适用性判定：正文足够长才做判定（中文 ≥200 字走中文词表；否则英文 ≥200 词走英文规则）
 CJK_MIN_CHARS = 200
 LATIN_MIN_WORDS = 200
+# 混合语言判定：1 个汉字的信息量约等于 3 个英文词。中文过线且按此折算仍占优才判中文，
+# 避免英文论文里夹几百字中文图注/附录就被整体判成"中文论文"，英文规则完全不生效。
+CJK_TO_LATIN_WORDS = 3
 
 # ── 英文检测规则 ────────────────────────────────────────────
 # 英文 AI 套话：只收"几乎只在生成式文本里高密度出现"的短语。robust / holistic /
@@ -186,18 +193,40 @@ def language_stats(texts: list[str]) -> dict:
     return {"cjk_chars": cjk_chars, "latin_words": latin_words}
 
 
-def detect_language(stats: dict) -> tuple[str | None, str | None]:
-    """按正文自动选规则：中文 ≥200 字 → ``zh``；否则英文 ≥200 词 → ``en``。
+def detect_language(stats: dict, forced: str | None = None) -> tuple[str | None, str | None]:
+    """按正文自动选规则：中文占主导 → ``zh``；否则英文 ≥200 词 → ``en``。
 
-    两者都不足时返回 ``(None, 原因)``——正文过短，无足够文本评估（不是"非中文论文"）。
+    中文是否"占主导"不能只看中文字数：英文论文里夹 200+ 字中文图注/附录时，
+    旧逻辑会整体判成中文，中文词表在英文正文上一条不命中，直接空洞 PASS 100。
+    现在要求中文 ≥200 字**且** ``中文字数 × 3 ≥ 英文词数`` 才判中文；混合文档里
+    英文占多数就走英文规则。确实判不准时用 ``--language`` 强制覆盖。
+
+    ``forced`` 为 ``"zh"`` / ``"en"`` 时只跳过"自动选语言"，不跳过最短正文底线：
+    强制语言仍要满足对应语种下限，否则同样 SKIP（短文本没有统计意义）。
     """
-    if stats["cjk_chars"] >= CJK_MIN_CHARS:
+    cjk = stats["cjk_chars"]
+    latin = stats["latin_words"]
+    if forced == "zh":
+        if cjk >= CJK_MIN_CHARS:
+            return "zh", None
+        return None, (
+            f"指定 --language zh，但中文正文 {cjk} 字 < {CJK_MIN_CHARS}，无足够文本评估 AI 味"
+        )
+    if forced == "en":
+        if latin >= LATIN_MIN_WORDS:
+            return "en", None
+        return None, (
+            f"指定 --language en，但英文正文 {latin} 词 < {LATIN_MIN_WORDS}，无足够文本评估 AI 味"
+        )
+    if cjk >= CJK_MIN_CHARS and cjk * CJK_TO_LATIN_WORDS >= latin:
         return "zh", None
-    if stats["latin_words"] >= LATIN_MIN_WORDS:
+    if latin >= LATIN_MIN_WORDS:
         return "en", None
+    if cjk >= CJK_MIN_CHARS:
+        return "zh", None
     return None, (
-        f"正文过短（中文 {stats['cjk_chars']} 字 < {CJK_MIN_CHARS}，"
-        f"英文 {stats['latin_words']} 词 < {LATIN_MIN_WORDS}），无足够文本评估 AI 味"
+        f"正文过短（中文 {cjk} 字 < {CJK_MIN_CHARS}，"
+        f"英文 {latin} 词 < {LATIN_MIN_WORDS}），无足够文本评估 AI 味"
     )
 
 
@@ -229,15 +258,22 @@ def extract_prose(text: str) -> str:
 
 
 def extract_prose_en(text: str) -> str:
-    """把 .tex 源码压成英文正文。
+    """把 .tex 源码压成英文正文，**保留空行分段**。
 
     判定一行是"正文"而不是表格/路径/参数：拉丁词 ≥6，且字母占非空白字符的一半以上
-    （表格行数字多、字母少，会被排除）。
+    （表格行数字多、字母少，会被排除）。同一段内的硬换行（.tex 常按 80 列折行）并成
+    空格，空行作为段落边界保留——否则整篇会被并成一段，"段落长度过于均匀"永不触发。
     """
     stripped = _strip_tex(text)
-    lines = []
+    paragraphs: list[str] = []
+    buffer: list[str] = []
     for line in stripped.splitlines():
         line = line.strip()
+        if not line:
+            if buffer:
+                paragraphs.append(" ".join(buffer))
+                buffer = []
+            continue
         words = _LATIN_WORD_RE.findall(line)
         if len(words) < 6:
             continue
@@ -247,8 +283,10 @@ def extract_prose_en(text: str) -> str:
         letters = sum(1 for char in compact if char.isalpha())
         if letters < 0.5 * len(compact):
             continue
-        lines.append(line)
-    return "\n".join(lines)
+        buffer.append(line)
+    if buffer:
+        paragraphs.append(" ".join(buffer))
+    return "\n\n".join(paragraphs)
 
 
 def prose_sentences(prose: str) -> list[str]:
@@ -584,13 +622,20 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog=(
             "阈值: --threshold 为达标所需的最低质量分（质量分=100-AI味指数），\n"
             "默认读 values/thresholds.json 的 aiTaste.minAvgScore（缺省 80）。\n"
-            "规则: 中文 ≥200 字用中文词表；否则英文 ≥200 词用英文规则（套话/连接词/句式/段落）。\n"
+            "规则: auto 按正文主导语言（中文 ≥200 字且按 1 字≈3 词折算仍占优 → 中文词表；\n"
+            "否则英文 ≥200 词 → 英文规则）；--language zh/en 可强制指定，但仍受最短正文约束。\n"
             "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 /\n"
             "3 跳过：正文过短（中文 <200 字且英文 <200 词），无足够文本评估——跳过不是通过。"
         ),
     )
     parser.add_argument("files", nargs="*", help="一个或多个 .tex 文件（多文件按正文长度加权）")
     parser.add_argument("--dir", help="目录下所有 .tex 文件（递归）")
+    parser.add_argument(
+        "--language",
+        choices=("auto", "zh", "en"),
+        default="auto",
+        help="规则集：auto 按正文主导语言（默认）；zh/en 强制指定，但仍要求正文达到对应语种下限",
+    )
     parser.add_argument("--threshold", type=float, default=None, help="达标质量分（默认读 thresholds.json）")
     parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
@@ -629,9 +674,11 @@ def main() -> None:
                 print(f"[FAIL] {problem}")
         sys.exit(EXIT_INPUT)
 
-    # 适用性：中文 ≥200 字走中文词表；否则英文 ≥200 词走英文规则；都不足才 SKIP。
+    # 适用性：中文占主导走中文词表；否则英文 ≥200 词走英文规则；都不足才 SKIP。
+    # --language 只覆盖"选哪种规则"，不豁免最短正文底线。
     stats = language_stats(list(texts.values()))
-    language, not_applicable = detect_language(stats)
+    forced = None if args.language == "auto" else args.language
+    language, not_applicable = detect_language(stats, forced)
     if language is None:
         payload = {
             "status": "skip",
