@@ -322,3 +322,35 @@ python -c "import json,sys; json.load(open(sys.argv[1], encoding='utf-8-sig')); 
 - 仍不确定生效的是哪份：看 JSON 里的 `thresholds` 字段（实际生效的文件路径）。
 
 **验证**：`threshold_warnings` 不再出现，`thresholds` 指向你期望的文件。**不要**因为"反正判过了"就忽略这个警告——`verdict` 是按别的阈值算出来的。
+
+## 21. 同一份干净论文换台机器就 FAIL：`letter_claims.csv 冻结键不存在: <陌生键>`
+
+**现象**：`consistency` 报 `跨位置一致性 1 处冲突: letter_claims.csv 冻结键不存在: co2_saved_t`，但论文里根本没有这个键，`求解/` 下也没有 `letter_claims.csv`；换一台机器/换个目录又 PASS。
+
+**例**：论文放在 `%TEMP%\ultramath-test-xxxx\`（或某个放了多个项目的共享文件夹），而 `%TEMP%\` 里还留着上一次测试的 `apmcm_claim_test\求解\问题1\结果\letter_claims.csv`。
+
+**原因**：0.7.3 的 `consistency` 在找不到 `<工作区>/求解/` 时，会把搜索范围退回 `paper_dir.parent` 并**递归整棵树**。论文目录一旦放在共享位置，"父目录"就可能是整个 `%TEMP%`，别人的映射表被当成本项目产物。0.7.4 已改为只认 `<工作区>/求解/`；没有 `求解/` 时只看论文目录本身（`scripts/review_loop/consistency.py` 的 `_check_claims`）。
+
+**修复**
+
+- 升级到 0.7.4+，`git grep -n "def _check_claims" scripts/review_loop/consistency.py` 应看到两个参数 `(workspace, paper_dir)`；
+- 论文按约定放在 `<工作区>/论文/`、产物放 `<工作区>/求解/`，判据只在该范围内找映射表；
+- 仍要核对"目录外的映射表"：把它移进 `求解/`，不要靠放宽搜索范围。
+
+**验证**：同一份论文在任意目录都得到一致的 `PASS/FAIL`，detail 不再出现与本文无关的键。
+
+## 22. `--self-test` 合规样例只有 93.0、门禁 13/20（不是 100.0）
+
+**现象**：`python scripts/bench_apmcm.py --self-test` 通过（退出码 0），但合规样例总分 93.0、缺陷样例 22.7，"门禁脚本串联"只有 13.0/20，旁边有 `[SKIP] 缺 Pillow/numpy → 图表项（1+6 分）未验证`。
+
+**原因**：门禁维度里有 7 分要真的渲染图片（`check_figures` 6 分 + `verify_all` 的 figures 1 分）。机器上没装 Pillow/numpy 时这两项只能记 SKIP=0，上限就是 13/20；自检按"本机上限"断言，并把未验证项列出来。**这不是**门禁误扣合规样例。注意 `compile`（2 分）不在此列：它读的是仓库里已有的 `论文.log`，不需要本机装 TeX。
+
+**修复**
+
+```powershell
+python -c "import PIL, numpy; print(PIL.__version__, numpy.__version__)"
+pip install pillow numpy
+python scripts\bench_apmcm.py --self-test
+```
+
+**验证**：装齐依赖后应回到 `100.0 vs 25.9（分差 74.1）`，`[SKIP]` 行消失。**不要**为了"让自检变绿"去改 `DIMENSION_MAX` 或删断言——跳过不等于通过，13/20 会在输出里如实显示。

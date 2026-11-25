@@ -196,10 +196,6 @@ class QuoteTests(unittest.TestCase):
             self.assertEqual(_status(root)[0], "PASS")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ClaimTableTests(unittest.TestCase):
     """Q6 那类"信里印旧数、产物是新数"必须由映射表自身暴露。"""
 
@@ -245,6 +241,45 @@ class ClaimTableTests(unittest.TestCase):
             self.assertEqual(status, "FAIL")
             self.assertIn("冻结键不存在", detail)
 
+    def test_claims_in_unrelated_parent_dir_are_ignored(self) -> None:
+        """论文目录的**兄弟**位置有别人完整的求解产物时不能误报。
+
+        旧实现在没有 求解/ 时退回 ``workspace.rglob``，而 workspace 默认是
+        ``paper_dir.parent``：论文放在 %TEMP% 或跨项目共享目录里，就会把机器上
+        残留的测试产物（别人的 冻结数字.json + letter_claims.csv）当成本项目的
+        映射表，报出与本文无关的"冻结键不存在"——同一份干净论文在 CI 通过、
+        在开发机失败，且 detail 让人无从排查。
+        """
+        with support.temp_dir() as tmp:
+            root = Path(tmp)
+            paper = root / "论文"
+            _write_paper(paper, "\\section{摘要}\nChina sold 9.495 million NEVs in 2023.\n")
+            # 污染源：兄弟目录里上一次测试留下的完整产物（键与本文无关）
+            stale = root / "apmcm_claim_test" / "求解" / "问题1" / "结果"
+            stale.mkdir(parents=True)
+            (stale.parents[1] / "冻结数字.json").write_text(
+                '{"Q5": {"other_key": 1}}\n', encoding="utf-8"
+            )
+            (stale / "letter_claims.csv").write_text(
+                "信中数字,来源\n\"575 t CO\",Q5.co2_saved_t\n", encoding="utf-8"
+            )
+            self.assertEqual(_status(paper)[0], "PASS")
+
+    def test_claims_next_to_paper_are_still_checked(self) -> None:
+        """收窄搜索范围不等于不检查：论文目录里的映射表照样要核对。"""
+        with support.temp_dir() as tmp:
+            paper = Path(tmp) / "论文"
+            _write_paper(paper, "\\section{摘要}\nThe letter is 692 words.\n")
+            (paper / "冻结数字.json").write_text(
+                '{"Q5": {"co2_saved_t": 134827.6}}\n', encoding="utf-8"
+            )
+            (paper / "letter_claims.csv").write_text(
+                "信中数字,来源\n\"133,284 t CO2\",Q5.co2_saved_t\n", encoding="utf-8"
+            )
+            status, detail = _status(paper)
+            self.assertEqual(status, "FAIL")
+            self.assertIn("133,284", detail)
+
 
 class TableStampTests(unittest.TestCase):
     """数字表格必须显式声明来源，否则重算后旧行会静默留在论文里。"""
@@ -276,3 +311,7 @@ class TableStampTests(unittest.TestCase):
                 "\\end{tabular}\n\\end{table}\n",
             )
             self.assertEqual(_status(Path(tmp))[0], "PASS")
+
+
+if __name__ == "__main__":
+    unittest.main()

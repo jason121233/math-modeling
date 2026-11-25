@@ -310,7 +310,8 @@ class CliTests(unittest.TestCase):
             payload = json.loads(support.decode(done.stdout))
         self.assertEqual(done.returncode, 0, support.decode(done.stderr))
         self.assertTrue(payload["passed"])
-        self.assertIn("values/thresholds.json", payload["thresholds"])
+        # 路径分隔符按 POSIX 归一化后再比：Windows 上是 values\thresholds.json
+        self.assertIn("values/thresholds.json", payload["thresholds"].replace("\\", "/"))
 
     def test_incomplete_exit_3(self) -> None:
         with support.temp_dir() as tmp:

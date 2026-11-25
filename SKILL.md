@@ -168,7 +168,7 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 |---|---|---|
 | 无 TeX（xelatex） | 只生成 `.tex` + 说明"未编译"，附编译命令 | 伪造 PDF、谎报编译通过 |
 | 无 matplotlib | 用 PIL 或其它渲染器画等价图，满足同一 DPI/配色/无图内标题约束，并在 `运行说明.md` 声明渲染器 | 用假图占位、把示意图当实测图 |
-| 缺 Pillow/numpy（`check_figures.py` 退出码 3，`figures` 记 SKIP） | `pip install Pillow numpy` 后重跑；确实装不上 → `--soft figures` 并在交付摘要声明"图表门禁未做机器验证" | 把 SKIP 当通过，或顺手 `--soft` 其它检查项 |
+| 缺 Pillow/numpy（`check_figures.py` 退出码 3，`figures` 记 SKIP） | `pip install Pillow numpy` 后重跑；确实装不上 → `--soft figures` 并在交付摘要声明"图表门禁未做机器验证"。基准 `--self-test` 同机会显示 93.0 vs 22.7（门禁上限 13/20，带 `[SKIP]` 说明），装齐后回到 100.0 vs 25.9 | 把 SKIP 当通过，或顺手 `--soft` 其它检查项 |
 | 门禁 JSON 带 `threshold_warnings`，或 stderr 出现 `[WARN] 阈值文件用不上` | 阈值文件坏了/路径不对，**实际生效的不是你给的阈值**（改用了随包默认或内置默认）：修好文件后重跑，以重跑结果为准 | 直接采用这次的 verdict（例：国一档线调到 90 却没生效，88 分被判 award） |
 | 无网络 | 只引赛题附件、手边教材（真实页码）、标准；方法无出处则写"通用方法"并给推导 | 编造文献、DOI、链接 |
 | 无某求解库（如 ortools） | 换 HiGHS/`scipy.optimize`/自写启发式，并在论文注明实现 | 声称用过未安装的库 |

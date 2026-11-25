@@ -372,15 +372,30 @@ def _check_table_stamps(raw: str, filename: str, minimum: int) -> list[str]:
     return issues
 
 
-def _check_claims(workspace: Path) -> list[str]:
+def _check_claims(workspace: Path, paper_dir: Path) -> list[str]:
     """claim 映射表（信中数字 → 冻结键）的数值必须与冻结值一致。
 
     这是 Q6 那类"信里印 56,880、产物是 57,539"的直接判据：映射表自己
     写着期望值，和冻结数字一比就露馅，不依赖正文有没有出现新值。
     冻结存分数、信里印百分数（0.8575 ↔ ``85.75%``）视为一致。
+
+    搜索范围只认约定的 ``<工作区>/求解/``；工作区里没有 求解/ 时只看
+    ``paper_dir`` 本身，绝不向 ``paper_dir.parent`` 兜底。旧实现是在缺
+    求解/ 时退回 ``workspace.rglob``，于是论文目录被放在共享位置（%TEMP%、
+    跨项目文件夹）时，会把**别人的** letter_claims.csv 当成本项目的产物，
+    报出与本文无关的"冻结键不存在"——同一份论文在 CI 通过、在残留过测试
+    产物的开发机上失败，且失败原因完全不可见。
+
+    找不到 冻结数字.json 时本判据无从核对（返回空表）：冻结数字缺失由
+    ``numbers`` 门禁负责报出，这里不重复刷屏。
     """
     solve_dir = workspace / "求解"
-    search_root = solve_dir if solve_dir.is_dir() else workspace
+    if solve_dir.is_dir():
+        search_root = solve_dir
+    elif workspace.name == "求解":
+        search_root = workspace
+    else:
+        search_root = paper_dir
     frozen: dict[str, float] = {}
     for path in sorted(search_root.rglob("冻结数字.json")):
         try:
@@ -454,7 +469,7 @@ def check_consistency(
         issues += _check_sources(paper_dir, raw, path.name)
         issues += _check_quotes(raw, path.name, quote_minimum)
         issues += _check_table_stamps(raw, path.name, table_minimum)
-    issues += _check_claims(root)
+    issues += _check_claims(root, paper_dir)
 
     status = "FAIL" if issues else "PASS"
     detail = f"跨位置一致性 {len(issues)} 处冲突" if issues else "绝对化措辞/区间算术/生成物溯源/引文/claim 映射/表格溯源六类均未命中"

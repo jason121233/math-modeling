@@ -75,9 +75,16 @@ def setup_stdio() -> None:
 
 
 def read_text(path: Path | str) -> str:
-    """按 UTF-8（兼容 BOM）→ GB18030 → GBK → 本地编码 → mbcs 的顺序读取文本文件（论文/账本可能非 UTF-8）。"""
+    """按 UTF-8（兼容 BOM）→ GB18030 → GBK → 本地编码 → mbcs 的顺序读取文本文件（论文/账本可能非 UTF-8）。
+
+    行尾统一归一化为 ``\\n``：Windows 开发机 ``core.autocrlf=true`` 时磁盘上是
+    CRLF，而各判据混用 ``$`` 锚点、``splitlines()`` 与逐行正则，尾部的 ``\\r``
+    会让"行尾"匹配多一个空位，也让同一份文件在 Linux/Windows 上的哈希与逐字节
+    比较分叉。归一化只在读入口做一次，调用方不必各自处理。
+    """
     data = Path(path).read_bytes()
-    return decode_bytes(data)
+    text = decode_bytes(data)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def decode_bytes(data: bytes, encodings: Iterable[str] | None = None) -> str:

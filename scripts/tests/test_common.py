@@ -200,6 +200,17 @@ class TextFileTests(unittest.TestCase):
             path.write_bytes(payload.encode("gbk"))
             self.assertEqual(json.loads(common.read_text(path))["note"], "已修复：图 3 的纵轴改为对数坐标")
 
+    def test_read_text_normalizes_crlf(self) -> None:
+        # Windows 开发机（core.autocrlf=true）磁盘上是 CRLF；各判据混用 $ 锚点与
+        # splitlines()，尾部 \r 会让"行尾"多一个空位。读入口统一归一化。
+        with support.temp_dir() as tmp:
+            path = Path(tmp) / "论文.tex"
+            path.write_bytes("第一行\r\n第二行\r\n".encode("utf-8"))
+            self.assertEqual(common.read_text(path), "第一行\n第二行\n")
+            # 老式 Mac 的 lone CR 同样归一化，不留 \r
+            path.write_bytes(b"a\rb")
+            self.assertEqual(common.read_text(path), "a\nb")
+
 
 class TexSourceTests(unittest.TestCase):
     """论文侧各检查共用的文件集与剥除规则（口径必须只有一份）。"""

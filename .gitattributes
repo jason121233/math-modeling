@@ -1,0 +1,14 @@
+# 文本统一 LF 入库/检出：Windows 开发机 core.autocrlf=true 时，脚本、文档、
+# 夹具若各自以 CRLF 落盘，逐字节比较（sha256 溯源戳、golden 输出、git grep）
+# 会在不同机器上分叉。二进制文件显式标记，避免被文本转换改坏。
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary
+*.zip binary
+*.ttc binary
+*.otf binary
+*.woff binary
+*.woff2 binary

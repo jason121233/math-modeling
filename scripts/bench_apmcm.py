@@ -32,12 +32,15 @@
 
 退出码：0 评测完成（分数高低不影响退出码）；1 自检断言失败；2 输入/环境错误。
 
-基线（``--self-test``，2026-11）：合规样例 100.0 / 缺陷样例 25.9，分差 74.1。
+基线（``--self-test``，2026-11，依赖齐全）：合规样例 100.0 / 缺陷样例 25.9，
+分差 74.1。缺 Pillow/numpy 时门禁上限降为 13（合规样例 93.0 / 缺陷样例 22.7），
+自检按"本机上限"断言并在输出里列出未验证项——跳过不等于通过。
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -1169,6 +1172,26 @@ def render_report(payload: dict[str, Any]) -> str:
 
 # ── 自检 ────────────────────────────────────────────────────────────────
 
+def _gate_capacity() -> tuple[float, list[str]]:
+    """本机能验证到的「门禁串联」上限（满分 20）与未验证项说明。
+
+    合规 fixture 的门禁分取决于本机依赖，不是常量：缺 Pillow/numpy 时
+    verify_all 的 figures（1 分）与 check_figures（6 分）只能记 SKIP=0。
+    自检若教条地要求 20 分，一台只有 python 的机器上必然假红（真实案例：
+    Windows 开发机自检 93.0 而非 100.0，失败原因被误读成"合规样例被门禁误扣"）。
+
+    compile（2 分）**不**依赖本机装没装 TeX：``verify_all.check_compile`` 读的是
+    仓库里已有的 ``论文.log``，所以它没有环境分支，容量里也不扣。容量必须与
+    实际计分口径逐分对齐，否则断言会退化成"永远成立"、掩盖真实回归。
+    """
+    capacity = DIMENSION_MAX["gates"]
+    missing: list[str] = []
+    if importlib.util.find_spec("PIL") is None or importlib.util.find_spec("numpy") is None:
+        capacity -= GATE_POINTS_VERIFY["figures"] + GATE_POINTS_FIGURES
+        missing.append("缺 Pillow/numpy → 图表项（1+6 分）未验证")
+    return capacity, missing
+
+
 def self_test(min_gap: float) -> int:
     cases = [
         ("minimal-ok", FIXTURES_DIR / "minimal-ok" / "2023B"),
@@ -1211,28 +1234,34 @@ def self_test(min_gap: float) -> int:
     ):
         if actual < expected * 0.999:
             failures.append(f"最小合规样例「{label}」仅 {actual}/{expected}")
-    # 合规样例必须门禁满分。旧版这里留 1 分余量，是因为 check_ai_taste.py 曾把
-    # \begin/\section 等 LaTeX 环境命令当作"句式重复"（0.7.0 已修）；余量留着只会
-    # 让"合规样例被门禁误扣"这种回归悄悄通过自检。
+    # 合规样例必须拿满"本机可验证的门禁分"。旧版这里留 1 分余量，是因为
+    # check_ai_taste.py 曾把 \begin/\section 等 LaTeX 环境命令当作"句式重复"
+    # （0.7.0 已修）；余量留着只会让"合规样例被门禁误扣"这种回归悄悄通过自检。
+    # 上限按本机依赖算（见 _gate_capacity），缺 Pillow 的机器上不再假红。
+    capacity, unverified = _gate_capacity()
     gates_score = ok_payload["dimensions"][4]["score"]
-    if gates_score < DIMENSION_MAX["gates"] - 0.05:
+    if gates_score < capacity - 0.05:
         failures.append(
-            f"最小合规样例「门禁串联」仅 {gates_score}/{DIMENSION_MAX['gates']}（合规样例应得满分）"
+            f"最小合规样例「门禁串联」仅 {gates_score}/{capacity:g}"
+            f"（本机可验证上限；满分口径 {DIMENSION_MAX['gates']:g}）"
         )
     # 缺陷样例的门禁必须低于合规样例：证明门禁真的在区分好坏，而不是两边都给满分
     bad_gates = bad_payload["dimensions"][4]["score"]
-    if bad_gates >= DIMENSION_MAX["gates"] - 0.05:
-        failures.append(f"缺陷样例「门禁串联」拿到 {bad_gates}/{DIMENSION_MAX['gates']}，门禁未识别出缺陷")
+    if bad_gates >= capacity - 0.05:
+        failures.append(f"缺陷样例「门禁串联」拿到 {bad_gates}/{capacity:g}，门禁未识别出缺陷")
     if bad_payload["total"] > ok_payload["total"] - min_gap:
         failures.append("缺陷样例未与合规样例拉开差距")
 
     print()
+    for item in unverified:
+        print(f"[SKIP] {item}（本次按上限 {capacity:g}/20 断言）")
     print(f"合规样例: {ok_payload['total']}/100  缺陷样例: {bad_payload['total']}/100  分差: {gap}")
     if failures:
         for item in failures:
             print(f"[FAIL] {item}", file=sys.stderr)
         return EXIT_SELFTEST_FAIL
-    print(f"[PASS] 断言成立：合规样例分数 ≥60，且比缺陷样例高 {gap} 分（要求 ≥{min_gap}）")
+    suffix = f"，门禁上限 {capacity:g}/20（缺依赖项见上方 [SKIP]）" if unverified else ""
+    print(f"[PASS] 断言成立：合规样例分数 ≥60，且比缺陷样例高 {gap} 分（要求 ≥{min_gap}）{suffix}")
     return EXIT_OK
 
 

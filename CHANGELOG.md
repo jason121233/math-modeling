@@ -32,9 +32,17 @@
 - **fix(presets)**: 五份预设逐条与代码对齐。主控：验算报告路径与国一档/一票否决口径；Phase 2.5 要求写 `求解/verifier-report.md` 并跑 `gates.py verifier`；一键门禁由"六项"改为"八项"并写明退出码 3；评分卡由 YAML 块改为 JSON 写 `审稿/seat-{a,b,c}.json`；**"超限取多数席结论"改为以 `blind_review.py` 机器判定为准，不得用平均分或多数票改写**；补 `--seats 1` 降级与评审闭环记账命令。工程师：图表由"只允许 matplotlib"改为"首选 matplotlib，无则允许 PIL 等价实现并在 `运行说明.md` 声明"（原文与 SKILL.md、模型库冲突）；**输出段补 `求解/requirements.txt` 与 `求解/运行说明.md`——rubric、SKILL.md、基准多处要求这两个产物，此前没有任何角色负责产出**；随机种子改为优先 `np.random.default_rng(42)`（与模型库 M11 一致，原文强制 `np.random.seed(42)` 而模型库把它列为常见坑）。审稿人：检查清单补 AI 味与验算报告两行。作家：质量分公式、`\newpage` 的表述（分页只在 `.cls` 里，正文 `.tex` 仍不许出现）。工程师/作家/数学家预设删除无法渲染的孤行表头。
 - **fix(docs)**: `docs/TROUBLESHOOTING.md` 12 → 20 条（13–20 为评审闭环运行期：退出码 3、技能落位被拒、评分卡非法/席位不足、证据被拒、finalize 未收敛、脚本路径迁移、工作区解析、阈值文件坏掉），所有命令与文案均实跑核对；`benchmarks/README.md` 判定规则改为与 `blind_review.py` 一致，门禁分值"六项（8）"更正为五项；`templates/论文/README.md` 更正 `--expect` 语义，并删除"`verify_all` 会解析 `verify_template.py` 输出"的不实描述（从未接线）；README / SKILL.md / AGENTS.md / ARCHITECTURE.md 同步八项门禁、交付清单、审计清单与锁机制。
 
+### 回归补修（Windows 复核，0.7.4 内）
+
+- **fix(consistency)**: claim 映射表的搜索范围收窄为「`<工作区>/求解/`；没有 `求解/` 时只看论文目录」。旧实现在缺 `求解/` 时退回 `workspace.rglob`，而 `workspace` 默认是 `paper_dir.parent`——论文目录放在共享位置（`%TEMP%`、跨项目文件夹）时，会把**机器上残留的别人的** `letter_claims.csv` 当本项目产物，报出与本文无关的"冻结键不存在"：同一份干净论文在 CI 通过、在开发机失败，且 detail 无法指向真因。新增 2 项回归（兄弟目录的无关 CSV 必须忽略；论文目录内的映射表仍要核对）。同时修掉 `test_consistency.py` 的 `if __name__ == "__main__"` 被夹在文件中间的问题——直接运行该文件时，后半的 claim 与数字表格用例根本不执行。
+- **fix(bench)**: `--self-test` 改为按**本机依赖**计算「门禁串联」上限：缺 Pillow/numpy 时上限 13/20（合规样例 93.0、缺陷样例 22.7、分差 70.3），并在输出里逐条 `[SKIP]` 说明哪些项没验证；不再在没装 Pillow 的机器上把"没验证"判成"合规样例被门禁误扣"（此前必然假红，还连带把 cp1252 控制台用例拖失败）。`compile`（2 分）不参与扣分：`verify_all.check_compile` 读的是已有 `论文.log`，不要求本机装 TeX。新增 1 项 `PYTHONPATH` 桩回归（`test_bench_self_test.py`），让"缺 Pillow"在任何机器上都能确定性复现。
+- **fix(common)**: `read_text` 统一把 CRLF / lone CR 归一化为 `\n`。Windows 开发机 `core.autocrlf=true` 时磁盘上是 CRLF，各判据混用 `$` 锚点与 `splitlines()`，尾部 `\r` 会让"行尾"多一个空位，也让同一文件在 Linux/Windows 上的哈希与逐字节比较分叉。新增 1 项回归。
+- **chore(git)**: 新增 `.gitattributes`（`* text=auto eol=lf` + 常见二进制标记），文本一律 LF 入库/检出，避免 CRLF 落盘引发跨机器分叉。
+- **fix(test)**: `test_blind_review` 的 CLI 断言把 `values/thresholds.json` 当字面量，Windows 的 `\` 分隔符下失败；改为归一化分隔符后再断言。
+
 ### 测试与校验
 
-- **test**: Python 单测 162 → **245**（新增 `test_skill_tree_contract.py` 9 项：审计清单 ↔ 真实 import 图 ↔ `$SKILL_ROOT` 引用；`test_common.py` 补 17 项：阈值坏文件报警、BOM/GBK 读取、LaTeX 源收集；`test_bench_seed.py` 5 项；证据白名单、盲评、gates、verify_all、ai_taste 各有补充；"缺 Pillow → 退出码 3"的用例改用 `PYTHONPATH` 桩稳定复现，不再依赖"恰好没装 Pillow 的机器"，全量 0 skipped）。JS 单测 43 → **48**（含"真实随包技能树必须通过审计"与锁三态）。`validate-package.mjs` 56 → **58** 项（源码树）/ 59 项（`--pack`）全 OK；`build-cordis-patch --check` OK；APMCM 自检 100.0 vs 25.9（分差 74.1）；模板静态自检 0 issues。
+- **test**: Python 单测 162 → **249**（Windows / Python 3.13 实测 0 失败、4 项 skip：2 项"需要 Pillow 生成测试 PNG"、2 项"git 不在 PATH"；Linux 依赖齐全时 0 skipped）。新增 `test_skill_tree_contract.py` 9 项：审计清单 ↔ 真实 import 图 ↔ `$SKILL_ROOT` 引用；`test_common.py` 补 18 项：阈值坏文件报警、BOM/GBK/CRLF 读取、LaTeX 源收集；`test_bench_seed.py` 5 项 + `test_bench_self_test.py` 1 项（`PYTHONPATH` 桩复现"缺 Pillow"）；consistency 增 2 项搜索范围回归；证据白名单、盲评、gates、verify_all、ai_taste 各有补充；"缺 Pillow → 退出码 3"的用例改用 `PYTHONPATH` 桩稳定复现，不再依赖"恰好没装 Pillow 的机器"。JS 单测 43 → **48**（含"真实随包技能树必须通过审计"与锁三态；本机未装 `node_modules` 时因缺 `schemastery` 无法运行，Linux 48/48 已验）。`validate-package.mjs` 56 → **58** 项（源码树）/ 59 项（`--pack`）全 OK；`build-cordis-patch --check` OK；APMCM 自检 100.0 vs 25.9（分差 74.1）；缺 Pillow/numpy 时 93.0 vs 22.7（门禁上限 13/20，输出逐条 `[SKIP]`）；模板静态自检 0 issues。
 - **version**: `package.json` / `package-lock.json` / `dsh.plugin.json` / `values/thresholds.json` / 5 个 `preset.yml` 统一为 0.7.4，`cordis.patch.yml` 重新生成。
 
 ## 0.7.3 (2026-11-24)
