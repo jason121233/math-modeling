@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.7.4 (2026-11-25)
+
+本版是对 0.7.3 全仓库的深度审查修复：不改设计与功能，只修逻辑矛盾、规则冲突、边界遗漏与参数不匹配。下面凡标 **行为变化** 的条目，升级后旧写法会得到不同结果，请对照修改。
+
+### 行为变化（升级必读）
+
+- **breaking(evidence)**: 证据命令改为**显式白名单、默认拒绝**。0.7.3 放行"包内任意 `.py`"与 `git status` / `git log`——这两类命令成功时恒为退出码 0，等于"什么都没查也能把断言证实"。现在脚本只放行 `check_latex_log` / `check_figures` / `check_ai_taste` 与 `review_loop` 的 `verify_all` / `blind_review` / `gates`；git 只放行带判定选项的只读形式（`diff --exit-code/--quiet`、`grep`、`ls-files --error-unmatch`、`cat-file -e`、`rev-parse --verify`、`show-ref --verify`、`describe --exact-match`）。`state.py`、`freeze_stamp.py`、`adjudicate.py`、无 `__main__` 的库模块、管道与写文件类开关一律 `rejected`；执行前丢弃全部 `GIT_*` 环境变量，杜绝 `GIT_DIR` / `GIT_WORK_TREE` 把只读命令指向别处。旧 findings 里的 `git status` 等写法需改写，示例见 `docs/TROUBLESHOOTING.md` 第 16 条。
+- **breaking(adjudicate)**: 证据结果分三态。`PASS`（退出码 == `evidence_expect_exit`）保留原级别；`FAIL`（退出码 == 证伪码）降为 NOTE；**`UNAVAILABLE`**（超时、退出码 2/3/负数、被拒）**保留原严重程度并进入 `pending_blocking`**——没验证成不等于没问题，不再允许静默收敛。新增字段 `evidence_expect_exit`（默认 0；门禁类脚本"有问题才退出 1"必须写 1），`schema.coerce_finding` 负责归一化。
+- **breaking(engine)**: `round` 的阻断数**跨轮结转** = 账本里未修的 BLOCK/MAJOR + 本轮新证实项 + 待复验项。此前只数本轮去重后的新 finding，上一轮没修的 BLOCK 到下一轮即被去重归零，被判"无阻断项"假收敛。评审文件坏 JSON 与非法 finding 同样阻止收敛；`reverify` 复验仍 OPEN 的阻断项；`finalize` 在账本未收敛时拒绝登记（`--force` 可强制，但账本如实保留未收敛状态）；`verify` 退出码与 `verify_all` 对齐。
+- **breaking(exit-code)**: 退出码 **3 = 有检查项未能验证，必须人工复核，不得并入 0**，全线统一。`verify_all` / `gates paper` / `engine verify`：`unverified` 只收集**阻断项上的 SKIP**；`--soft X` 把 X 的 FAIL 降为 WARN、其 SKIP/N/A 不再阻断（显式降级，不能用来凑绿）；无 TeX 时 `compile` 记 `N/A` 属允许缺失，不触发 3。`blind_review`：席位不足或 `--seats 1/2` 降级评审 → 3（`degraded: true`），下游不得当三席盲评通过。
+- **breaking(ai_taste)**: `check_ai_taste.py` **只适用于中文论文**。中文正文不足 200 字时不再"提取不到中文 → 全 0 → 空洞 PASS 100"，而是退出码 3：拉丁词 ≥200 判为非中文论文（如 APMCM 英文论文），否则判为正文过短。`verify_all` 记 `SKIP`。支持一次传多个 `.tex`（`verify_all` 传入的是沿 `\input` 真正参与编译的全部文件，分章论文不再只查主文件），多文件按中文字数加权。
+- **breaking(laTeX-log)**: `check_latex_log.py --expect N` 由"恰好等于 N"改为**上限**（`errors <= N` 通过）。旧版 `--expect 2` 遇到 1 个错误行反而判不通过。默认值取 `values/thresholds.json` 的 `compile.maxErrorLines`。
+- **breaking(paths)**: `scripts/freeze_stamp.py` 迁到 **`scripts/review_loop/freeze_stamp.py`**（并重写）；`scripts/` 顶层只剩三个只读检查器 `check_*.py`。
+- **breaking(workspace)**: `verify_all` / `gates` 的工作区解析改为**带 `求解/` 或 `论文/` 标记的目录优先**（先 `<root>/<题号>/`，再 `<root>`，最后才退回 `<root>/<题号>/`）。旧版在"`PROJECT_ROOT/2026A/` 只放赛题、产物写在 `PROJECT_ROOT/求解/`"的布局下会钻进 `2026A/`，把八项全判为缺产物。
+- **breaking(bench)**: 基准的固定种子识别由"只认 `seed=` / `SEED =`"扩到函数调用形式（`np.random.seed(42)`、`default_rng(42)`、`torch.manual_seed(42)`、`RandomState(42)`、`tf.random.set_seed(42)`），行尾注释里的种子不算。自检基线由 **100.0 vs 26.9 变为 100.0 vs 25.9**：缺陷样例正文只有一百多字，AI 味规则不再"字数不足即空洞通过"，改记 SKIP 0 分。
+- **breaking(rubric)**: `rubric.json` 升 1.1.0，`award_rule` 修正为"无阻断项且各席过 floor 的前提下，任一席加权总分 ≥85 **且该席无单维 <70** 即国一档"；新增 `blocker_rule`、`degraded_mode`、`near_identical_rule`。原规则"任一席 ≥85 即 award"漏了单维短板与阻断项。
+
+### 修复
+
+- **fix(blind-review)**: 评分卡校验收紧——维度 id 必须是九维之一且**恰好等于该席位的维度集**（不得串席、不得增删），`blockers` 必须是数组且每条 `claim` 非空（`["无"]` 也是非空，会被一票否决），`score` 拒绝 NaN/Infinity/布尔/字符串，卡内自带的 `weighted_total` 必须与机器计算值一致（±0.05，防手填虚高），兼容 rubric `output_schema` 的 `criteria` / `name` 别名。新增 `near_identical`（同维席间极差 <5，疑似三席未独立盲评，只提示不改判定）；低于 floor 时 `issues` 给出人话说明。`test_blind_review.py` 对两份预设的权重行、`rubric.json`、`SEAT_WEIGHTS` **三处逐项断言**（此前文档声称三方一致，却只有两处有守护）。
+- **fix(gates)**: `coding` 门此前只看 `结果/`、`图片/` 非空——没有一行代码也能过，现在每个问题必须有语法可编译的 `.py` 脚本；`verifier` 门要求 `求解/verifier-report.md` ≥100 字符，并按 `thresholds.verify`（`passBelow` / `failAbove`）判定分歧率，SUSPECT 必须附仲裁结论，只认带分隔符的写法（避免把阈值说明"分歧率 <10% 判 PASS"误读成实测值）；`paper` 门允许缺失集收敛为 `compile/code/figures`。
+- **fix(verify_all)**: 摘要锚点由"只认 `abstract` 环境"扩为"`abstract`/`summary` 环境 → 「摘要 / Abstract / Summary」标题"，自定义版式的英文赛论文不再被静默放行；摘要数值剔除 `\input{0.摘要.tex}`、`\vspace{1em}` 这类命令参数，只算内容数字；论文侧各检查共用 `common.collect_tex_files` 的同一份文件集与剥注释规则。
+- **fix(consistency)**: 判据由四条扩为六条——新增 **claim 映射表**（`letter_claims.csv` 等的"信中数字"必须等于冻结键取值，覆盖"信里印 133,284、产物是 134,827.6"这类过期副本）与**数字表格溯源**（含 ≥N 个数的表格必须声明 `frozen-source`）。压误报：绝对化措辞前有否定/近似词（not fully、nearly、接近）或两个数字带不同年份锚点时不报；区间两端都是年份时按年份跨度判，不套降幅公式。
+- **fix(figures)**: 排版审美折算错误——旧版 `(DPI+尺寸+背景)/3` 上限只有 1.33/2，**任何图都白丢 0.67 分**，改为 `/4*2`；非推荐 colormap 的扣分从"标注完整性"挪到"配色科学性"（总分不变，只纠正归属）；源码按 UTF-8（兼容 BOM）→ GB18030 → GBK 读取，中文 Windows 另存的 GBK 脚本不再让检查器直接崩溃。
+- **fix(encoding)**: `common.read_text` 的首选编码由 `utf-8` 改为 `utf-8-sig`（带 BOM 时顺带去掉开头的 U+FEFF——PowerShell `>` 重定向、部分编辑器另存的 JSON/CSV 常带 BOM，不去掉会让 `json.loads` 直接报错），源码按 UTF-8（兼容 BOM）→ GB18030 → GBK 读取；新增 `collect_tex_files` / `strip_tex_non_content`，论文侧各检查共用同一份"真正参与编译的 .tex"；`state.py` 账本读写兼容带 BOM 或非 UTF-8 的手工编辑账本。
+- **fix(thresholds)**: 阈值文件**存在却解析不了**（多一个逗号、顶层不是对象）或显式指定的路径不存在时，`load_thresholds` 原先静默跳过、改用后续候选——把 `awardScore` 调到 90 却写坏了文件，三席 88 分照样按默认的 85 判成 `award`。现在写 stderr `[WARN]`，并随 `print_json` 把 `threshold_warnings` 带进 stdout JSON（下游只解析 stdout 也看得见）。约定位置没有文件不报警；同进程同文件只报一次。
+- **fix(sync)**: 陈旧锁回收由 `unlink` 改为 **rename 认领**（`reclaimStaleLock`），消除"两个进程同时判定陈旧、后者删掉前者刚建的新锁"的竞态；新增 `MAX_FREE_LOCK_RETRIES=3`——`waitMs: 0` 时锁刚被回收/释放，原先回收成功后反而立即失败。`auditSkillTree` 原先只有 5 项存在性检查（`模型库/` 是空目录也放行，`review_loop/` 与其余检查器完全不查），缺件要到 Phase 3/4 才以 `ModuleNotFoundError` 暴露；现在按 `REQUIRED_SKILL_FILES`（19 项，含 `review_loop` 全部模块与 `findings_schema.json`）逐项校验且 `模型库/` 须非空。`retire` 新增纯目录名守卫，拒绝 `../x`、绝对路径、`.`/`..`/空串，非法项逐个进 `failed`。
+- **fix(validate)**: 新增"随包版本载体"检查（`thresholds.json` 与 5 个 `preset.yml` 的 version 必须等于 package 版本——此前预设停在 0.7.0 而包是 0.7.3）；模型库下限 33 → 34 并校验 `M01` 起编号连续；新增 `$SKILL_ROOT/` 引用检查（112 个指南文件，引用必须能在同步后的技能树解析）；审计清单改为从 `lib/index.js` 的 `REQUIRED_SKILL_FILES` 读取，单一事实来源。
+- **fix(ci)**: `real-dsh` 作业由 5 个 `test -f` 改为按审计清单循环断言 21 个落位文件，并断言旧路径 `scripts/freeze_stamp.py`、`.ultramath-previous`、`.ultramath.lock` 不残留。
+- **fix(presets)**: 五份预设逐条与代码对齐。主控：验算报告路径与国一档/一票否决口径；Phase 2.5 要求写 `求解/verifier-report.md` 并跑 `gates.py verifier`；一键门禁由"六项"改为"八项"并写明退出码 3；评分卡由 YAML 块改为 JSON 写 `审稿/seat-{a,b,c}.json`；**"超限取多数席结论"改为以 `blind_review.py` 机器判定为准，不得用平均分或多数票改写**；补 `--seats 1` 降级与评审闭环记账命令。工程师：图表由"只允许 matplotlib"改为"首选 matplotlib，无则允许 PIL 等价实现并在 `运行说明.md` 声明"（原文与 SKILL.md、模型库冲突）；**输出段补 `求解/requirements.txt` 与 `求解/运行说明.md`——rubric、SKILL.md、基准多处要求这两个产物，此前没有任何角色负责产出**；随机种子改为优先 `np.random.default_rng(42)`（与模型库 M11 一致，原文强制 `np.random.seed(42)` 而模型库把它列为常见坑）。审稿人：检查清单补 AI 味与验算报告两行。作家：质量分公式、`\newpage` 的表述（分页只在 `.cls` 里，正文 `.tex` 仍不许出现）。工程师/作家/数学家预设删除无法渲染的孤行表头。
+- **fix(docs)**: `docs/TROUBLESHOOTING.md` 12 → 20 条（13–20 为评审闭环运行期：退出码 3、技能落位被拒、评分卡非法/席位不足、证据被拒、finalize 未收敛、脚本路径迁移、工作区解析、阈值文件坏掉），所有命令与文案均实跑核对；`benchmarks/README.md` 判定规则改为与 `blind_review.py` 一致，门禁分值"六项（8）"更正为五项；`templates/论文/README.md` 更正 `--expect` 语义，并删除"`verify_all` 会解析 `verify_template.py` 输出"的不实描述（从未接线）；README / SKILL.md / AGENTS.md / ARCHITECTURE.md 同步八项门禁、交付清单、审计清单与锁机制。
+
+### 测试与校验
+
+- **test**: Python 单测 162 → **245**（新增 `test_skill_tree_contract.py` 9 项：审计清单 ↔ 真实 import 图 ↔ `$SKILL_ROOT` 引用；`test_common.py` 补 17 项：阈值坏文件报警、BOM/GBK 读取、LaTeX 源收集；`test_bench_seed.py` 5 项；证据白名单、盲评、gates、verify_all、ai_taste 各有补充；"缺 Pillow → 退出码 3"的用例改用 `PYTHONPATH` 桩稳定复现，不再依赖"恰好没装 Pillow 的机器"，全量 0 skipped）。JS 单测 43 → **48**（含"真实随包技能树必须通过审计"与锁三态）。`validate-package.mjs` 56 → **58** 项（源码树）/ 59 项（`--pack`）全 OK；`build-cordis-patch --check` OK；APMCM 自检 100.0 vs 25.9（分差 74.1）；模板静态自检 0 issues。
+- **version**: `package.json` / `package-lock.json` / `dsh.plugin.json` / `values/thresholds.json` / 5 个 `preset.yml` 统一为 0.7.4，`cordis.patch.yml` 重新生成。
+
 ## 0.7.3 (2026-11-24)
 
 - **feat(gate)**: 新增 `consistency` 检查（`verify_all` 由七项扩为八项），把"单个数字都对、两处不是同一个数"变成可判定规则。六个判据：① 绝对化措辞（`full/fully/complete/100%/全部/完全/彻底`）与 0–95% 的百分数同句即 FAIL——把存量电动化率 50.07% 称作 "full electrification" 属此类；② 区间算术自洽，`from A to B (C, P%)` 必须满足 `C≈A−B` 且 `P≈C/A`（容差 0.5%，可在 `values/thresholds.json` 调），端点手改、旧数残留都会露出来；③ 生成物溯源，表/引文上方 `% frozen-source: <path> sha256:<64hex>` 的哈希必须与源文件当前内容一致，源更新而段未重生成即 FAIL；④ 手抄引文，`quote` 块含 ≥3 个带千分位/小数的数却无溯源声明即 FAIL（提示改用 `\lstinputlisting`）；⑤ `letter_claims.csv` / `表18_信函数字核对.csv` 的"信中数字"必须与冻结键取值一致（覆盖"信里印 133,284、产物是 134,827.6"这类过期副本）；⑥ 数字表格强制溯源，含 ≥12 个数的表格必须写 `frozen-source: <path> sha256:<hex>` 或 `frozen-source: manual`，两者皆无即 FAIL——表是重算后最容易被忘掉的一块。新增 `scripts/freeze_stamp.py` 生成溯源码；新增 21 项回归测试；APMCM 自检维持 100.0 vs 26.9（新检查不参与基准计分，基线未漂移）。

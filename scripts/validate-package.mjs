@@ -450,8 +450,16 @@ if (pluginRes.value) {
 if (pkg.version && plugin.version) {
   if (pkg.version !== plugin.version) {
     fail("版本一致性", `package.json=${pkg.version} 与 dsh.plugin.json=${plugin.version} 不一致`);
-  } else ok("版本一致性", pkg.version);
+  } else ok("版本一致性", `package.json = dsh.plugin.json = ${pkg.version}`);
 }
+
+// 技能树审计清单的唯一事实来源在 lib/index.js：这里与 --pack 都直接读它，
+// 避免"清单在两处各写一份、改了一处忘另一处"。
+const libIndexText = existsSync(join(ROOT, "lib", "index.js")) ? readFileSync(join(ROOT, "lib", "index.js"), "utf8") : "";
+const requiredListMatch = /export const REQUIRED_SKILL_FILES = \[([\s\S]*?)\];/.exec(libIndexText);
+const requiredSkillFiles = requiredListMatch
+  ? [...requiredListMatch[1].matchAll(/"([^"]+)"/g)].map((match) => match[1])
+  : null;
 
 // ------------------------------------------- 1b. package-lock 一致性（P0）
 // npm ci / 发布直接用 lock 里的解析结果：根版本、peer 范围、实际安装的 cordis 版本，
@@ -811,7 +819,29 @@ checkAgentFile(join(PRESETS_DIR, "_common", "agent.cordis.yml"), "presets/_commo
   requirePersona: false,
 });
 
+// 随包版本载体：values/thresholds.json 与 5 个 preset.yml 的 version 必须与包版本一致。
+// 它们曾连续几个版本停在旧号（无人校验），模型看到"thresholds 0.7.0"会以为在跑旧规则。
+{
+  const carriers = [];
+  const thresholdsVersion = (readJson(join(ROOT, "values", "thresholds.json")).value || {}).version;
+  carriers.push(["values/thresholds.json", thresholdsVersion]);
+  for (const pid of presetIds) {
+    const file = join(PRESETS_DIR, pid, "preset.yml");
+    const match = existsSync(file) ? /^version:\s*(\S+)\s*$/m.exec(readFileSync(file, "utf8")) : null;
+    carriers.push([`presets/${pid}/preset.yml`, match ? match[1] : undefined]);
+  }
+  const drifted = carriers.filter(([, version]) => version !== pkg.version);
+  if (drifted.length) {
+    fail("随包版本载体", `与 package.json=${pkg.version} 不一致：${drifted.map(([file, version]) => `${file}=${version ?? "缺失"}`).join(", ")}`);
+  } else {
+    ok("随包版本载体", `thresholds.json 与 ${presetIds.length} 个 preset.yml 均为 ${pkg.version}`);
+  }
+}
+
 // ------------------------------------------------------- 6. 模型库与索引
+
+// skills/模型库 当前为 M01–M34 连续编号；增删技能时同步这个下限与 CHANGELOG。
+const MODEL_LIBRARY_MIN = 34;
 
 const skillsRoot = join(ROOT, "skills");
 const libraryDir = join(skillsRoot, "模型库");
@@ -824,8 +854,8 @@ const indexableDocs = skillDocs.filter((name) => !name.startsWith("_"));
 
 if (!existsSync(libraryDir)) {
   fail("模型库", "skills/模型库/ 不存在");
-} else if (indexableDocs.length < 33) {
-  fail("模型库", `模型库文档不足 33 篇（实际 ${indexableDocs.length} 篇）`);
+} else if (indexableDocs.length < MODEL_LIBRARY_MIN) {
+  fail("模型库", `模型库文档不足 ${MODEL_LIBRARY_MIN} 篇（实际 ${indexableDocs.length} 篇）`);
 } else ok("模型库", `${indexableDocs.length} 篇技能 + 触发词索引`);
 
 const frontmatterProblems = [];
@@ -840,20 +870,30 @@ for (const name of skillDocs) {
   const frontmatter = end === -1 ? "" : text.slice(4, end);
   if (!/^name:\s*\S/m.test(frontmatter)) frontmatterProblems.push(`${name} frontmatter 缺 name`);
   if (!/^description:\s*\S/m.test(frontmatter)) frontmatterProblems.push(`${name} frontmatter 缺 description`);
-  // 稳定编号 M01–M34：论文与 persona 靠编号引用模型库，缺号或重号都会让引用失去指向。
+  // 稳定编号 M01…：论文与 persona 靠编号引用模型库，缺号或重号都会让引用失去指向。
   // 下划线开头的是维护模板（_模板.md），不参与编号。
   if (name.startsWith("_")) continue;
   const codeMatch = /^code:\s*(M\d{2})\s*$/m.exec(frontmatter);
   if (!codeMatch) {
-    frontmatterProblems.push(`${name} frontmatter 缺 code（M01–M34 稳定编号）`);
+    frontmatterProblems.push(`${name} frontmatter 缺 code（M01 起的稳定编号）`);
   } else if (codeOwners.has(codeMatch[1])) {
     frontmatterProblems.push(`编号 ${codeMatch[1]} 重复：${codeOwners.get(codeMatch[1])} 与 ${name}`);
   } else {
     codeOwners.set(codeMatch[1], name);
   }
 }
+// 编号必须从 M01 连续排到 M{N}：缺号说明技能被删而引用没清，跳号说明新增时编号断档。
+const codeNumbers = [...codeOwners.keys()]
+  .map((code) => Number(code.slice(1)))
+  .sort((a, b) => a - b);
+const codeGap = codeNumbers.find((number, index) => number !== index + 1);
+if (codeNumbers.length && codeGap !== undefined) {
+  frontmatterProblems.push(`编号不连续：M${String(codeGap).padStart(2, "0")} 之前缺号（共 ${codeNumbers.length} 个编号）`);
+}
 if (frontmatterProblems.length) fail("模型库 frontmatter", frontmatterProblems.slice(0, 5).join("；"));
-else if (skillDocs.length) ok("模型库 frontmatter", `每篇均有 name/description/code，编号 ${codeOwners.size} 个不重复`);
+else if (skillDocs.length) {
+  ok("模型库 frontmatter", `每篇均有 name/description/code，编号 ${codeOwners.size} 个不重复且 M01 起连续`);
+}
 
 const indexFile = join(libraryDir, "触发词索引.md");
 if (!existsSync(indexFile)) {
@@ -913,24 +953,81 @@ if (!existsSync(rootSkill)) {
   else ok("SKILL.md", "frontmatter + SKILL_ROOT + 模型库 契约");
 }
 
+// ------------------------------------------- 7b. $SKILL_ROOT 引用必须落在技能树里
+// 技能树只带 SKILL.md + 模型库/ + templates/ + values/ + scripts/check_*.py + scripts/review_loop/。
+// 指南里的 $SKILL_ROOT/<path> 若指向布局之外（benchmarks/、docs/、scripts/bench_apmcm.py…），
+// 模型运行期必然报"文件不存在"。scripts/tests/test_skill_tree_contract.py 有同口径的更严格版本
+// （含目录引用与占位前缀），这里覆盖发布前（无 Python 环境）也能跑的那一部分。
+
+function resolvesInSkillTree(ref) {
+  const clean = ref.replace(/\\/g, "/").replace(/\/+$/, "");
+  const head = clean.split("/")[0];
+  const toRepo = (repoPath) => join(ROOT, ...repoPath.split("/"));
+  let target = null;
+  if (head === "SKILL.md") target = toRepo(clean);
+  else if (head === "模型库") target = toRepo(`skills/${clean}`);
+  else if (head === "templates" || head === "values") target = toRepo(clean);
+  else if (head === "scripts") {
+    const parts = clean.split("/");
+    if (parts.length === 2 && /^check_[A-Za-z0-9_-]+\.py$/.test(parts[1])) target = toRepo(clean);
+    else if (parts.length > 2 && parts[1] === "review_loop") target = toRepo(clean);
+  }
+  return target !== null && existsSync(target);
+}
+
+{
+  const guidance = walkFiles(ROOT).filter(
+    (file) =>
+      /^(SKILL\.md|README\.md|AGENTS\.md)$/.test(file) ||
+      /^presets\/.*\.yml$/.test(file) ||
+      /^templates\/.*\.(md|tex|py)$/.test(file) ||
+      /^skills\/.*\.md$/.test(file) ||
+      /^docs\/[^/]+\.md$/.test(file) ||
+      /^benchmarks\/.*\.(md|json)$/.test(file),
+  );
+  const token = /SKILL_ROOT\}?\/([^\s`"'|，。；、）)】》«»（(]+)/g;
+  const dangling = [];
+  for (const file of guidance) {
+    readFileSync(join(ROOT, file), "utf8")
+      .split(/\r?\n/)
+      .forEach((line, index) => {
+        for (const match of line.matchAll(token)) {
+          const ref = match[1];
+          // 目录引用与带占位符（<x>、{x}、…、*）的写法交给 Python 侧契约测试；这里只判确定的文件引用。
+          if (ref.endsWith("/") || /[<{…*]/.test(ref)) continue;
+          if (!resolvesInSkillTree(ref)) dangling.push(`${file}:${index + 1} → ${ref}`);
+        }
+      });
+  }
+  if (dangling.length) {
+    fail("$SKILL_ROOT 引用", `以下引用在同步后的技能树里不存在：${dangling.slice(0, 5).join("；")}${dangling.length > 5 ? ` 等 ${dangling.length} 处` : ""}`);
+  } else {
+    ok("$SKILL_ROOT 引用", `${guidance.length} 个指南文件中的文件引用均可解析`);
+  }
+}
+
 // ----------------------------------------------------------- 8. 根文件存在
 
+if (!requiredSkillFiles) fail("必需文件", "无法从 lib/index.js 解析 REQUIRED_SKILL_FILES（审计清单）");
 const requiredRootFiles = [
-  "package.json",
-  "dsh.plugin.json",
-  "cordis.patch.yml",
-  "SKILL.md",
-  "README.md",
-  "CHANGELOG.md",
-  "LICENSE",
-  "lib/index.js",
-  "lib/index.d.ts",
-  "templates/论文/论文.tex",
-  "scripts/review_loop/engine.py",
+  ...new Set([
+    "package.json",
+    "dsh.plugin.json",
+    "cordis.patch.yml",
+    "SKILL.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "lib/index.js",
+    "lib/index.d.ts",
+    "templates/论文/论文.tex",
+    // 技能树审计清单整体纳入：仓库里缺任何一项，npm 包启动时就会被 auditSkillTree 拒绝落位。
+    ...(requiredSkillFiles ?? ["scripts/review_loop/engine.py"]),
+  ]),
 ];
 const missingRootFiles = requiredRootFiles.filter((file) => !existsSync(join(ROOT, file)));
 if (missingRootFiles.length) fail("必需文件", `缺少 ${missingRootFiles.join(", ")}`);
-else ok("必需文件", `${requiredRootFiles.length} 个入口文件齐全`);
+else ok("必需文件", `${requiredRootFiles.length} 个入口/审计清单文件齐全`);
 
 // ------------------------------------------------------ 9. locale 与 icon
 
@@ -1122,7 +1219,11 @@ if (thresholdsRes.error) {
     { n: 20, path: ["blindReview", "spreadRecheck"], label: "同维席间差重评" },
     { n: 300, path: ["figures", "minDpi"], label: "图表 DPI" },
     { n: 2, path: ["compile", "runs"], label: "编译遍数" },
+    { n: 0.1, path: ["verify", "passBelow"], label: "验算 PASS 线" },
+    { n: 0.3, path: ["verify", "failAbove"], label: "验算 FAIL 线" },
   ];
+  // 小数阈值里的 "." 必须转义，否则 0.1 会匹配到 "011""0-1" 这类文本。
+  const literal = (n) => String(n).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
   const scanTargets = [];
   if (existsSync(PRESETS_DIR)) {
@@ -1140,7 +1241,7 @@ if (thresholdsRes.error) {
     lines.forEach((line, index) => {
       const hits = [];
       for (const check of singleChecks) {
-        if (!new RegExp(`(?<![\\d.])${check.n}(?![\\d.])`).test(line)) continue;
+        if (!new RegExp(`(?<![\\d.])${literal(check.n)}(?![\\d.])`).test(line)) continue;
         const actual = getPath(thresholds, check.path);
         if (actual !== check.n) hits.push(`${check.n}（${check.label}，thresholds.json=${actual}）`);
       }
@@ -1236,15 +1337,15 @@ function checkPackedFiles(packedFiles) {
     "lib/index.js",
     "SKILL.md",
     "README.md",
+    "CHANGELOG.md",
     "icon.svg",
     "locale/en.json",
     "locale/zh.json",
-    "values/thresholds.json",
-    "scripts/check_latex_log.py",
-    "scripts/check_figures.py",
-    "scripts/review_loop/engine.py",
+    // 审计清单整体进包：包里缺任何一项，安装后启动时会被 auditSkillTree 拒绝落位，
+    // 技能目录保持旧版（或为空），模型却以为装好了。
+    ...(requiredSkillFiles ?? ["values/thresholds.json", "scripts/check_latex_log.py", "scripts/review_loop/engine.py"]),
   ].concat(detailDocs, detailImages);
-  const absent = required.filter((file) => !packedFiles.includes(file));
+  const absent = [...new Set(required)].filter((file) => !packedFiles.includes(file));
   if (absent.length) problems.push(`打包缺少 ${absent.join(", ")}`);
 
   if (packedFiles.length < 60) {
@@ -1252,7 +1353,7 @@ function checkPackedFiles(packedFiles) {
   }
 
   const libraryCount = packedFiles.filter((file) => file.startsWith("skills/模型库/") && file.endsWith(".md")).length;
-  if (libraryCount < 33) problems.push(`打包内模型库仅 ${libraryCount} 篇（应 >=33）`);
+  if (libraryCount < MODEL_LIBRARY_MIN) problems.push(`打包内模型库仅 ${libraryCount} 篇（应 >=${MODEL_LIBRARY_MIN}）`);
 
   const presetCount = packedFiles.filter((file) => /^presets\/(?!_common\/).+$/.test(file)).length;
   if (presetCount < 10) {

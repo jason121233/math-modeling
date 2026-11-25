@@ -406,6 +406,38 @@ class WorkspaceResolutionTests(unittest.TestCase):
         self.assertIn("2023B", message)
         self.assertIn("求解", message)
 
+    def test_problem_dir_without_outputs_does_not_shadow_project_root(self) -> None:
+        """回归：PROJECT_ROOT/2026A/ 里只有赛题 PDF、产物在 PROJECT_ROOT/求解/ 时，
+        旧版仅凭"同名目录存在"就钻进 2026A/，八项全报缺产物。"""
+        with support.temp_dir() as tmp:
+            project = Path(tmp)
+            (project / "2026A").mkdir()
+            (project / "2026A" / "A.pdf").write_bytes(b"%PDF-1.4\n")
+            (project / "求解" / "问题1").mkdir(parents=True)
+            self.assertEqual(verify_all.resolve_workspace(project, "2026A"), project.resolve())
+            self.assertEqual(verify_all.verify_all(project, "2026A")["problem"], "2026A")
+
+    def test_empty_problem_dir_still_resolves_for_missing_reports(self) -> None:
+        """两处都没有标记、但题号目录已建好：返回它，让检查逐项报"缺产物"而不是"工作区不存在"。"""
+        with support.temp_dir() as tmp:
+            project = Path(tmp)
+            (project / "2026B").mkdir()
+            report = verify_all.verify_all(project, "2026B")
+            self.assertEqual(
+                report["missing"],
+                ["ai_taste", "code", "consistency", "figures", "format", "numbers", "placeholder"],
+            )
+            self.assertEqual(verify_all.exit_code_for(report), 1)
+
+    def test_both_layers_are_workspaces_prefers_problem_dir(self) -> None:
+        with support.temp_dir() as tmp:
+            project = Path(tmp)
+            (project / "求解").mkdir()
+            (project / "2026C" / "论文").mkdir(parents=True)
+            self.assertEqual(
+                verify_all.resolve_workspace(project, "2026C"), (project / "2026C").resolve()
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

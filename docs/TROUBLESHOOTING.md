@@ -46,7 +46,7 @@ Get-ChildItem "$env:USERPROFILE\.dsh\skills\ultramath"
 **常见原因**
 
 - 目标目录不可写（沙箱只读 / ACL）：见第 5 条。
-- 包内缺审计必需文件：`SKILL.md`、`模型库/`、`templates/论文/论文.tex`、`scripts/check_latex_log.py`、`values/thresholds.json`。缺任一，`auditSkillTree` 拒绝落位，目标保持原状。
+- 包内缺审计必需文件：`auditSkillTree` 按 `lib/index.js` 的 `REQUIRED_SKILL_FILES` 清单逐项检查——`SKILL.md`、非空的 `模型库/`、`templates/论文/论文.tex`、`values/thresholds.json`、三个 `scripts/check_*.py`、`scripts/review_loop/` 的 12 个模块与 `findings_schema.json`。缺任一，拒绝落位，目标保持原状；DSH 日志里的 `staged skill tree rejected: … is missing from the staged skill tree` 会点名缺的是哪个文件（多为 npm 包 `files` 漏项或发包不完整，见第 14 条）。
 - 上次异常退出留下锁/备份：0.7.1 启动时会先取锁并恢复 `.ultramath-previous`，再校验新包；不要急着删除备份。只有确认所有 DSH 进程都已退出、且 `.ultramath.lock` 已陈旧时才手工清理锁；暂存目录可删。
 
 **注意**：这个目录是运行时写的，不要手改；要改内容请改包内源文件再重启。
@@ -101,7 +101,7 @@ Remove-Item "$env:USERPROFILE\.dsh\skills\.write-test"
 
 **现象**：两个 profile 同时启动，其中一个日志报锁等待超时；或留下 `.ultramath.lock`。
 
-**机制**：`~/.dsh/skills/.ultramath.lock` 串行化同步；持锁进程崩溃后锁会变陈旧，下次启动自动回收；活跃进程持锁时等待方超时失败且不改目标。
+**机制**：`~/.dsh/skills/.ultramath.lock` 串行化同步；持锁进程崩溃后锁会变陈旧（mtime 超过 60 秒），下次启动自动回收。回收用 **rename 认领**——把锁文件原子改名成唯一名字再删，只有一个进程能成功，其余回到创建循环重新竞争；不会出现"两个进程同时判定陈旧、互相删掉对方的新锁"。活跃进程持锁时等待方超时失败且不改目标。
 
 **修复**：
 
@@ -178,3 +178,147 @@ node scripts/test-lib.mjs
 ```
 
 CI 也用同一命令直跑，保证本地与 CI 行为一致。
+
+## 13. `verify_all.py` / `gates.py paper` 退出码 3（有检查项未能验证）
+
+**现象**：退出码既不是 0 也不是 1，JSON 里 `unverified` 非空，对应检查项 `status` 是 `SKIP`。
+
+**原因**（产物在，但没能真正验证）：
+
+- `figures` SKIP：缺 Pillow / numpy。
+- `ai_taste` SKIP：论文不是中文（如 APMCM 英文论文，中文 AI 味规则不适用），或中文正文不足 200 字（正文根本没写够）。
+- 无 `xelatex` 时 `compile` 记 `N/A` 且属于默认允许缺失，**不会**触发 3——它是"合法降级"，不是"未能验证"。
+
+**修复**
+
+- 缺依赖：装上 `Pillow` / `numpy` 后重跑（仓库根 `requirements.txt` 列的就是这两个，外加 `calibrate.py` 用的 `PyMuPDF`）：
+
+```powershell
+python -m pip install Pillow numpy
+```
+
+- 英文竞赛论文：显式 `--soft ai_taste` 重跑，并在交付摘要注明"AI 味规则不适用"。
+- 中文正文过短：补正文，**不要**用 `--soft` 掩盖。
+
+**验证**：退出码 0，且 `checks[*]` 里没有阻断项是 `SKIP`。`--soft <检查项>` 会把该项的 FAIL 与 SKIP 都降为不阻断——这是显式降级，只能用在确实不适用的规则上，不能拿来"凑绿"。
+
+## 14. 技能落位被拒：`staged skill tree rejected: … is missing from the staged skill tree`
+
+**现象**：DSH 日志出现 `dsh-ultramath: skill ultramath sync failed: staged skill tree rejected: <文件> is missing from the staged skill tree`；`~/.dsh/skills/ultramath/` 保持旧版本（或首次安装时不存在）。
+
+**原因**：安装进来的 npm 包缺文件。启动时 `auditSkillTree` 按 `lib/index.js` 的 `REQUIRED_SKILL_FILES` 逐项检查——`SKILL.md`、非空的 `模型库/`、`templates/论文/论文.tex`、`values/thresholds.json`、三个 `scripts/check_*.py`、`scripts/review_loop/` 的 12 个模块与 `findings_schema.json`；缺任何一项都拒绝落位（宁可保持旧版，也不装半成品，否则模型会到 Phase 3/4 才撞上 `ModuleNotFoundError`）。
+
+**修复**：这是**发版侧**问题，用户侧重装最新版即可。维护者在仓库跑：
+
+```powershell
+node scripts/validate-package.mjs --pack     # 按同一份清单核对 npm 打包内容
+python -m unittest scripts.tests.test_skill_tree_contract   # 清单 ↔ 真实 import 图 ↔ $SKILL_ROOT 引用
+```
+
+## 15. `blind_review.py` 退出码 1/2，评分卡被判非法
+
+**现象**：`verdict: "invalid"`（或 `fail`），`issues` 逐条列出问题；退出码 1。退出码 2 多半是文件读不出来（不是 JSON、路径不对）。
+
+**常见 `issues` → 修法**
+
+| issues 原文（节选） | 原因 | 修法 |
+| --- | --- | --- |
+| `席 a: 权重和 0.95 ≠ 1.00` | 权重没抄全 | 照 `$SKILL_ROOT/templates/审稿/评分卡.md` 逐项抄，权重和 = 1.00 |
+| `席 b: 缺少席位维度 …` / `含不属于该席的维度 …` | 每席恰好 5 维且维度集各不相同（A/B/C 不同） | 按模板里该席的 5 个 `id` 写，不增不删、不串席 |
+| `席 c: … 缺 evidence（盲评必须引原文）` | 某维 `evidence` 少于 4 字符 | 每维都引论文原文片段 |
+| `维度 X 重复` / `不在九维之内` | 键名拼错或混用 `criteria`/`dimensions` | 用 `dimensions` + `id`（`criteria`/`name` 是兼容别名，不要两种混用） |
+| `存在阻断项（一票否决，不能用加权分抵消）` | `blockers` 非空 | `blockers: ["无"]` **也是非空**——没有阻断项就写 `[]`；改进建议写进 `evidence`/评语，不要塞进 `blockers` |
+| `weighted_total` 与机器计算值不一致 | 手算的加权总分与权重、分数对不上 | 直接省略 `weighted_total`，由机器计算 |
+| `文件声明的是 seat=b，与文件名不符` | `seat` 字段与文件名 `seat-*.json` 矛盾 | 改 `seat` 或改文件名 |
+
+**席位不足**：`verdict: "incomplete"`、退出码 3——`审稿/` 下没有凑齐 3 份评分卡。只有单智能体时显式 `--seats 1` 做降级评审（`degraded: true`，仍退出码 3），并在交付摘要声明"三席降级为自评、未执行盲评"；不得伪造三份分数。
+
+## 16. 评审发现的证据命令被拒（`rejected` / `UNAVAILABLE`）
+
+**现象**：`engine.py round` 或 `adjudicate.py` 的输出里，finding 的证据结果是 `UNAVAILABLE`，原因形如：
+
+- `脚本 state.py 不在证据白名单内（它要么会写文件/联网，要么成功时恒为退出码 0、证明不了任何断言）`
+- `git 子命令不在只读白名单: status（允许: cat-file、describe、diff、grep、ls-files、rev-parse、show-ref）`
+- `git diff 不带 --exit-code/--quiet 时退出码恒为 0，证明不了任何断言`
+- `证据命令必须只读，拒绝写文件类参数: --report` / `命令含 shell 运算符，禁止执行: |`
+
+**原因**：证据执行器是**显式白名单、默认拒绝**——只跑随包的只读检查器（`check_latex_log` / `check_figures` / `check_ai_taste`、`verify_all` / `blind_review` / `gates`）与带判定选项的 git 只读子命令。`git status`、`git log`、`python -c …`、自定义脚本、管道、写文件类开关一律不行：它们的退出码不随断言真假变化，"跑通了"证明不了问题存在。
+
+**修复**：把 `evidence` 改写成白名单形式，并写对 `evidence_expect_exit`（退出码等于它 = 证实；下表每行写的是"要证实什么"）：
+
+| 要证实的断言 | `evidence` | `evidence_expect_exit` |
+| --- | --- | --- |
+| 论文仍有编译错误 / 占位残留等（`verify_all` 有问题时退出 1） | `python scripts/review_loop/verify_all.py 2026A --root .` | `1` |
+| 日志里有 `!` 错误行 | `python scripts/check_latex_log.py 论文/论文.log --json` | `1` |
+| 某文件相对暂存区有未提交改动 | `git diff --exit-code -- 求解/问题1/问题1_求解.py` | `1`（无差异时退出 0） |
+| 某文件在版本库里 | `git ls-files --error-unmatch 论文/附录.tex` | 省略（默认 0；不存在时退出 1） |
+| 某段文字仍在仓库里 | `git grep -n "full electrification" -- 论文` | 省略（找到=0，没找到=1） |
+
+先用 `--check` 预检，不执行、只看白名单是否放行：
+
+```powershell
+python scripts/review_loop/evidence.py --check "git diff --exit-code -- 求解/问题1/问题1_求解.py"
+```
+
+退出码等于 `evidence_expect_exit` = **证实**；等于相反值 = **证伪**（降为 NOTE）；被拒 / 超时 / 退出码 2 或 3 = **不可用**——不降档、保留原级别并计入阻断数，转人工处理。
+
+**`0.7.4` 的行为变化**：`0.7.3` 放行"包内任意 `.py`"与 `git status` / `git log`，这两类命令成功时恒为退出码 0，等于"什么都没查也能证实断言"。`0.7.4` 起改为显式白名单——`state.py`、`freeze_stamp.py`、`adjudicate.py` 等恒退出 0 的脚本，以及不带判定选项的 git 子命令一律被拒；旧 findings 里的这类写法需要改写。
+
+## 17. `engine.py finalize` 报"账本尚未收敛，拒绝登记终审报告"
+
+**现象**：`{"error": "账本尚未收敛，拒绝登记终审报告", "open_blocking": N}`，退出码 1。
+
+**原因**：满足任一条即未收敛——本轮有新 finding；有非法 finding 或坏 JSON（`errors`）；**阻断数不为 0**：本轮证实的 BLOCK/MAJOR + 历史未修（账本 `fix_status=OPEN`）的 BLOCK/MAJOR + 证据不可用（`UNAVAILABLE`）的待复验项。阻断数跨轮结转，不会因为"下一轮没人再提"而归零。
+
+**修复**
+
+```powershell
+python scripts/review_loop/state.py --show 2026A\审稿结果\review-loop-state.json   # 看哪些还 OPEN
+python scripts/review_loop/engine.py reverify 2026A                               # 修复后复验仍 OPEN 的阻断项
+python scripts/review_loop/engine.py finalize 2026A --report 审稿结果/终审报告.md
+```
+
+`--force` 只在人工确认后使用：它会登记终审报告，但账本如实保留"未收敛"，不是把问题抹掉。
+
+## 18. `python scripts/freeze_stamp.py` 找不到文件（脚本路径已迁移）
+
+**现象**：`can't open file 'scripts/freeze_stamp.py'`；或指南/旧笔记里的 `scripts/verify_all.py`、`scripts/adjudicate.py`、`scripts/engine.py`、`scripts/gates.py` 同样找不到。
+
+**原因**：评审闭环脚本统一放在 `scripts/review_loop/`，`freeze_stamp.py` 自 `0.7.4` 起也迁到这里；`scripts/` 顶层只剩三个只读检查器 `check_*.py`。
+
+**修复**：
+
+```powershell
+python scripts/review_loop/freeze_stamp.py 求解/问题2/结果/表18_信函数字核对.csv
+python scripts/review_loop/verify_all.py 2026A --root .
+```
+
+技能树里同理：`$SKILL_ROOT/scripts/review_loop/freeze_stamp.py`。
+
+## 19. 产物明明在，`verify_all.py` 却八项全报"缺产物"
+
+**现象**：`verify_all.py 2026A --root .`（或任一 `gates.py` 子命令）里 `format` / `placeholder` / `ai_taste` / `numbers` / `consistency` 全是 `N/A`、`missing` 非空，退出码 1；但 `求解/` 与 `论文/` 明明存在。
+
+**原因**：工作区解析规则是"带 `求解/` 或 `论文/` 标记的目录优先"——先看 `<root>/<题号>/`，再看 `<root>` 本身，两处都没有标记时才退回 `<root>/<题号>/`。`PROJECT_ROOT/2026A/` 里只放了赛题 PDF、产物写在 `PROJECT_ROOT/求解/` 的布局，`0.7.3` 及以前会钻进 `2026A/` 把八项全判缺失；`0.7.4` 已修正。若仍出现，说明产物既不在 `<root>/<题号>/求解/` 也不在 `<root>/求解/`。
+
+**修复**：把 `--root` 指到真正的项目根（`--root .` 时当前目录就是 `PROJECT_ROOT`），或把产物移到 `<root>/<题号>/求解/`、`<root>/<题号>/论文/`。工作区确实不存在时会直接报 `工作区不存在: …`（退出码 2），而不是八项 `missing`。
+
+## 20. 明明调了阈值，判定却像没生效（输出带 `threshold_warnings`）
+
+**现象**：stderr 出现 `[WARN] 阈值文件用不上，改用后续候选或内置默认: <路径>（读取或解析失败: …）`，JSON 输出多出 `threshold_warnings` 字段，`thresholds` 指向别的文件或 `内置默认`。
+
+**例**：把 `blindReview.awardScore` 改成 90，文件里多了一个逗号——三席 88 分的论文仍按随包默认的 85 判成 `award`。
+
+**原因**：阈值按 `--thresholds` 指定的文件 → `$ULTRAMATH_THRESHOLDS` → 随包 `values/thresholds.json` → 内置默认 的顺序取**第一个能解析的**。文件存在但读不出来、JSON 语法错、顶层不是对象，或显式指定的路径不存在时，它被跳过，改用后面的候选。约定位置没有文件属正常；显式指定的坏了则是配置错误。
+
+**修复**
+
+```powershell
+python -c "import json,sys; json.load(open(sys.argv[1], encoding='utf-8-sig')); print('OK')" values\thresholds.json
+```
+
+- 修好 JSON（常见：多一个逗号、单引号、注释）后**重跑**，以重跑结果为准；
+- `--thresholds` / `$ULTRAMATH_THRESHOLDS` 的路径写错 → 改对；
+- 仍不确定生效的是哪份：看 JSON 里的 `thresholds` 字段（实际生效的文件路径）。
+
+**验证**：`threshold_warnings` 不再出现，`thresholds` 指向你期望的文件。**不要**因为"反正判过了"就忽略这个警告——`verdict` 是按别的阈值算出来的。

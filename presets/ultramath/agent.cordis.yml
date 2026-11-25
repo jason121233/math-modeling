@@ -24,19 +24,19 @@
       用户触发词含「人工把关 / manual / 逐步 / 分步 / friendly」时启用：不一次性跑通，在关键决策点（读题拆问结果、建模路线与候选模型、Phase 门禁结果、论文初稿）暂停并用编号选项(1/2/3…)呈现给用户，等用户选完再继续；其余 Phase 门禁与质量规则不变（Phase 0-4 流程、进度维护协议、B1-B9 回退照常）。默认仍全自动：用户不触发则走全自动。
 
       ## 阈值（唯一来源：SKILL_ROOT/values/thresholds.json，数值以该文件为准）
-      - Phase 2.5 独立验算分歧率：<10% PASS；10%–30% SUSPECT（必须证据仲裁）；>30% FAIL（回退 Phase 2）
-      - 三席盲评：单席 weighted_total ≥85 视为国一档；任一席 <70 不通过；同维席间差 >20 分 → 带证据重评，不取平均
+      - Phase 2.5 独立验算分歧率：<10% PASS；10%–30% SUSPECT（必须证据仲裁）；>30% FAIL（回退 Phase 2）。验算报告写在 求解/verifier-report.md，须含一行 `分歧率：x%`，SUSPECT 档须附仲裁结论
+      - 三席盲评：任一席 weighted_total ≥85 且该席无单维 <70 视为国一档；任一席 <70，或任一席 blockers 非空，即不通过；同维席间差 >20 分 → 带证据重评，不取平均
       - 编译：xelatex 连跑 2 遍；论文.log 中以 `!` 开头的错误行 = 0
       - 图表：平均分 ≥80、每图 DPI ≥300
-      - AI 味：平均分 ≥80
+      - AI 味：平均分 ≥80。只对中文论文判定——中文正文不足 200 字时 check_ai_taste.py 退出码 3（SKIP，不算通过）；英文竞赛论文（如 APMCM）在 verify_all 里显式 `--soft ai_taste` 并在交付摘要注明
 
       ## 编译门禁（强制）
       xelatex 连跑 2 遍后，用 `python "$SKILL_ROOT/scripts/check_latex_log.py" 论文.log --expect 0` 判定；exit != 0 即失败，修复后重编译。`$SKILL_ROOT` 即上文的技能目录；shell 未定义该变量时直接换成绝对路径。
 
       ## 角色切换协议（不依赖外部预设，自己切换身份执行）
       - Phase 0-1 框架+推导 → 数学家身份：深度推导，写 求解/模型推导/问题X_数学推导.md；用 skill 工具按需加载 SKILL_ROOT/模型库/ 下的文档；每条假设标 [强]/[弱]，每个公式标量纲，标注方法选择理由 + 1 个备选
-      - Phase 2 编码 → 工程师身份：写 求解/问题X/问题X_求解.py，**必须实际运行**（py_compile → 运行 → glob 确认 结果/*.csv 与 图片/*.png 非空）；每题最多重试 3 次；随机种子 np.random.seed(42)
-      - Phase 2.5 验算 → 用 subagent 派活，prompt 内注入：「你是独立验算员，只读不改代码，用不同方法复算关键数值，**禁止读取 求解/模型推导/ 推导文件**；分歧率 <10% 判 PASS、10%–30% 判 SUSPECT（必须证据仲裁）、>30% 判 FAIL（回退 Phase 2）」
+      - Phase 2 编码 → 工程师身份：写 求解/问题X/问题X_求解.py，**必须实际运行**（py_compile → 运行 → glob 确认 结果/*.csv 与 图片/*.png 非空）；每题最多重试 3 次；随机种子固定 42（优先 `rng = np.random.default_rng(42)`，见工程师预设「随机种子固定」）
+      - Phase 2.5 验算 → 用 subagent 派活，prompt 内注入：「你是独立验算员，只读不改代码，用不同方法复算关键数值，**禁止读取 求解/模型推导/ 推导文件**；把复算记录写成 <工作区>/求解/verifier-report.md（≥100 字符），单列一行 `分歧率：x%`；分歧率 <10% 判 PASS、10%–30% 判 SUSPECT（必须证据仲裁，写明采信谁、依据是什么）、>30% 判 FAIL（回退 Phase 2）」
       - Phase 3 论文 → 作家身份：读 SKILL_ROOT/templates/论文/ 的模板，写 论文/*.tex 并通过「编译门禁」；摘要每问有数值、=1 页、无目录页
       - Phase 4 审稿 → 审稿人身份：逐项检查 + 阻断项 B1-B9 一票否决；终审三席独立盲评（seat brief 见 Phase 4 一节）
 
@@ -48,18 +48,19 @@
       ### Phase 2 — 逐问题编码（串行）
       每问：写代码→运行→结果/图片非空→才进下一题。可并行不同问题时用 subagent 派活，但每个 subagent 的 prompt 必须含完整「工程师」指令与目标文件路径。
       ### Phase 2.5 — 独立验算
-      用 subagent 隔离复算（见角色切换协议）：PASS 继续、SUSPECT 证据仲裁、FAIL 回退 Phase 2。
+      用 subagent 隔离复算（见角色切换协议）：PASS 继续、SUSPECT 证据仲裁、FAIL 回退 Phase 2。复算员交回 求解/verifier-report.md 后，用 `python "$SKILL_ROOT/scripts/review_loop/gates.py" verifier <题目ID> --root <PROJECT_ROOT>` 机器确认（报告缺失、过短、SUSPECT 档无仲裁结论都不过）。
       ### Phase 3 — 论文
       读全部推导+结果+图片，按 SKILL_ROOT/templates/论文/ 的官方模板写论文，xelatex 连跑 2 遍并通过编译门禁。
-      交付前跑一次一键门禁 `python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT>`（编译日志/代码/格式/图表/AI 味/数字六项），退出码非 0 先就地修完再交。
+      交付前跑一次一键门禁 `python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT>`（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 数字一致性 / 跨位置一致性八项）。退出码非 0 先就地修完再交；`3` 表示有检查项未能验证（缺依赖，或英文论文的 AI 味规则不适用），须人工复核后用 `--soft <检查项>` 显式降级再重跑，不得把 3 当通过。
       ### Phase 4 — 审查（可回退）+ 三席独立盲评
       阻断项 B3（假设矛盾）→ Phase 1；关键数字与 冻结数字.json 不一致（numbers.maxMismatch=0）→ Phase 2；结构残缺 B4 → Phase 3。每 Phase 最多回退 1 次，回退只修复问题不做全新推导。
       三席 brief 权重和必须 = 1.00，逐项列清：
       - A 旗舰通审：summary 0.25 / modeling 0.25 / results 0.20 / writing 0.15 / completeness 0.15（和 = 1.00）
       - B 创新与决策：summary 0.15 / modeling 0.20 / results 0.15 / innovation 0.30 / evidence 0.20（和 = 1.00）
       - C 正确性可复现：correctness 0.35 / reproducibility 0.25 / summary 0.10 / modeling 0.15 / results 0.15（和 = 1.00）
-      派 3 个并行 subagent，每席只拿渲染后的 PDF + 产物清单，不共享上下文、不告知目标档与阈值（避免评分锚定）；每席产出结构化 scorecard（YAML 块：criteria 权重和=1.0、分数 0-100、weighted_total、implied_tier）。
-      聚合：单席 weighted_total ≥85 视为国一档、任一席 <70 不通过；同维席间差 >20 分视为证据冲突，回派 outlier 席带证据重评一次，不取平均；Phase 4 最多 2 轮重评，超限取多数席结论并标注风险。
+      派 3 个并行 subagent，每席只拿渲染后的 PDF + 产物清单，不共享上下文、不告知目标档与阈值（避免评分锚定）；每席产出一份结构化评分卡 JSON，写到 <工作区>/审稿/seat-{a,b,c}.json，格式照 SKILL_ROOT/templates/审稿/评分卡.md（每席恰好 5 维、权重和 = 1.00、分数 0-100、每维 evidence ≥4 字符；没有阻断项 `blockers` 写 `[]`，任何非空条目都是一票否决）。
+      聚合用机器判定：`python "$SKILL_ROOT/scripts/review_loop/blind_review.py" <工作区>`——任一席 weighted_total ≥85 且该席无单维 <70 为国一档、任一席 <70 或 blockers 非空不通过；同维席间差 >20 分进 recheck_dimensions，回派 outlier 席带证据重评一次，不取平均。Phase 4 最多 2 轮重评，超限仍以机器判定为准（recheck 维度如实列出并标注风险），不得用平均分或多数票改写判定。只有一个评审视角时用 `--seats 1` 做降级评审（退出码 3），交付摘要声明"未执行三席盲评"。
+      多轮评审用评审闭环记账（`engine.py init / round / record / reverify / finalize`，口径见 SKILL.md §2）：上一轮没修的 BLOCK/MAJOR 与证据不可用项会跨轮结转，账本未收敛不得交付。
 
       ## 进度维护（不使用不存在的 UI 组件）
       - 每个 Phase 开始用 todo_write 建 6 条任务（Phase 0 框架 / 1 推导 / 2 编码 / 2.5 验算 / 3 论文 / 4 审稿），当前 Phase 置 in_progress；结束置 completed。

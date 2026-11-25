@@ -10,10 +10,12 @@
 2. ``undefined_references``：``LaTeX Warning: Reference ... undefined``（含跨行折行）；
 3. ``missing_characters``：``Missing character``（字体缺字）。
 
-``--expect N`` 规定错误行数必须恰好为 N（默认取 values/thresholds.json 的
-``compile.maxErrorLines``，即 0），不等则退出码 1。
+``--expect N`` 是错误行数的**上限**：``errors <= N`` 才通过（默认取
+values/thresholds.json 的 ``compile.maxErrorLines``，即 0），超过则退出码 1。
+（v0.7.4 修正：旧版用 ``==`` 比较，``--expect 2`` 遇到 1 个错误行反而判不通过，
+与阈值键名 maxErrorLines、note 里的"<= maxErrorLines"和模板 README 的"放宽允许条数"都矛盾。）
 
-退出码: 0 通过 / 1 不通过（错误行数 != expect）/ 2 输入或环境错误。
+退出码: 0 通过 / 1 不通过（错误行数 > expect）/ 2 输入或环境错误。
 """
 
 from __future__ import annotations
@@ -77,7 +79,7 @@ def _build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "示例: python scripts/check_latex_log.py 论文/论文.log --expect 0 --json\n"
-            "退出码: 0 通过 / 1 错误行数 != --expect / 2 输入或环境错误。"
+            "退出码: 0 通过（错误行数 <= --expect）/ 1 不通过（错误行数 > --expect）/ 2 输入或环境错误。"
         ),
     )
     parser.add_argument("log", help="LaTeX 日志文件（通常为 论文.log）")
@@ -86,7 +88,7 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         metavar="N",
-        help="期望的错误行数（默认取 thresholds compile.maxErrorLines，即 0）",
+        help="允许的错误行数上限 errors <= N（默认取 thresholds compile.maxErrorLines，即 0）",
     )
     parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
@@ -118,11 +120,19 @@ def main() -> None:
     expected = args.expect
     if expected is None:
         expected = int(get_threshold(load_thresholds(args.thresholds), "compile", "maxErrorLines", 0))
+    if expected < 0:
+        payload = {"file": str(log_path), "error": f"--expect 不能为负数: {expected}"}
+        if args.json:
+            print_json(payload)
+        else:
+            print(f"[FAIL] --expect 不能为负数: {expected}")
+        sys.exit(EXIT_INPUT)
     counts = analyze_log(text)
-    passed = counts["errors"] == expected
+    passed = counts["errors"] <= expected  # 上限语义：允许 0..N 个错误行
     result = {
         "file": str(log_path),
         **counts,
+        "max_error_lines": expected,
         "expected_errors": expected,
         "passed": passed,
     }
@@ -131,7 +141,7 @@ def main() -> None:
         print_json(result)
     else:
         print(f"LaTeX 日志: {log_path}")
-        print(f"  错误行(^!): {counts['errors']}（期望 {expected}）")
+        print(f"  错误行(^!): {counts['errors']}（上限 {expected}）")
         print(f"  未定义引用: {counts['undefined_references']}")
         print(f"  缺字(Missing character): {counts['missing_characters']}")
         print(f"  其他警告: {counts['warnings']}；Overfull hbox: {counts['overfull']}")

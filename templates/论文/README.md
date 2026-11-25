@@ -130,7 +130,7 @@ xelatex -interaction=nonstopmode 论文.tex
 python scripts/check_latex_log.py 论文/论文.log --json
 ```
 
-退出码 `0` 通过 / `1` 不通过 / `2` 输入错误；`--expect N` 可放宽允许的硬错误条数。
+退出码 `0` 通过 / `1` 不通过 / `2` 输入错误。`--expect N` 是硬错误条数的**上限**：`errors <= N` 即通过（`0.7.4` 起；旧版要求恰好等于 N，`--expect 2` 遇到 1 个错误反而判不通过）。不给 `--expect` 时取 `values/thresholds.json` 的 `compile.maxErrorLines`（默认 0）。**不要**为了让门禁变绿而调高它——有 `!` 行就该修。
 
 | 日志现象 | 错误码 | 处理 |
 | --- | --- | --- |
@@ -149,7 +149,7 @@ python scripts/check_latex_log.py 论文/论文.log --json
 
 ```powershell
 python templates/论文/verify_template.py                 # 人类可读报告 + ref/label 对照表 + 章节树
-python templates/论文/verify_template.py --json          # 机器可读，供 review_loop 调用
+python templates/论文/verify_template.py --json          # 机器可读（供脚本/智能体读取）
 python templates/论文/verify_template.py --tex 论文.tex --cls cumcmthesis.cls
 ```
 
@@ -165,12 +165,12 @@ python templates/论文/verify_template.py --tex 论文.tex --cls cumcmthesis.cl
 - `\documentclass` 与 `ctex` 用法一致（`ctexart` 与 `ctex` 包不混用）。
 
 退出码：`0` 通过 / `1` 有问题 / `2` 输入错误。`--json` 输出
-`{"status": "pass|fail", "issues": [...], "issue_details": [...], "stats": {...}}`，
-可直接被 `scripts/review_loop/verify_all.py` 的 `_run_checker` 解析（它只要求脚本退出码 0/1 且 stdout 是 JSON）。
-`verify_all` 的格式门（`check_format`）已经覆盖本检查脚本最容易出错的三类判定：禁用命令
+`{"status": "pass|fail", "issues": [...], "issue_details": [...], "stats": {...}}`。
+`scripts/review_loop/verify_all.py` **不会自动调用**本脚本，它是一层需要手动补跑的静态自检；
+它的 `format` 门只覆盖本脚本最容易出错的三类判定：禁用命令
 （`\tableofcontents`/`\newpage`/`\pagebreak`，命令级匹配、注释里的字面量不算）、
-按 `\input`/`\include` 递归收集实际参与编译的文件、悬空引用与重复 `\label`；
-本脚本仍是更细的一层（环境闭合、层级跳跃、`\crefname` 覆盖等），两者互补，不必二选一。
+按 `\input`/`\include` 递归收集实际参与编译的文件、悬空引用与重复 `\label`。
+本脚本多查的是环境闭合、章节层级跳跃、`\bibitem` 覆盖、`\crefname` 覆盖等，两者互补，不必二选一。
 
 ## 8. 相关说明
 

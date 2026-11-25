@@ -22,11 +22,17 @@
 3. 数值一致性 20：复用 ``scripts/review_loop/verify_all.py`` 的 numbers 检查
    （正文数字 vs 求解目录下的 ``冻结数字.json``），不重复实现。
 4. 可复现性   15：求解代码存在、``seed=42``、依赖清单、运行说明、结果/图片非空。
-5. 门禁串联   20：``verify_all.py``（8）+ ``check_latex_log.py``（6）+
-   ``check_figures.py``（6）的实际输出聚合；缺依赖/无输入记 skipped（0 分，
-   不算通过），并在报告里注明原因。
+5. 门禁串联   20：``verify_all.py``（8 分）+ ``check_latex_log.py``（6）+
+   ``check_figures.py``（6）的实际输出聚合；缺依赖/无输入/规则不适用（如英文论文的
+   ai_taste）记 skipped（0 分，不算通过），并在报告里注明原因。
+   verify_all 的 8 分只取 ``compile/code/format``（各 2）与 ``figures/ai_taste``（各 1）
+   五项——这是基准自身的计分口径；``placeholder`` 由结构合规维度覆盖、``numbers`` 由
+   数值一致性维度复用，``consistency`` 自 0.7.3 起只在 verify_all 里阻断、不重复计分，
+   以免同一问题扣两次、基线漂移。
 
 退出码：0 评测完成（分数高低不影响退出码）；1 自检断言失败；2 输入/环境错误。
+
+基线（``--self-test``，2026-11）：合规样例 100.0 / 缺陷样例 25.9，分差 74.1。
 """
 
 from __future__ import annotations
@@ -48,7 +54,7 @@ FIXTURES_DIR = BENCH_DIR / "fixtures"
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
-from review_loop.common import setup_stdio  # noqa: E402
+from review_loop.common import get_threshold, load_thresholds, setup_stdio  # noqa: E402
 
 # Windows 默认控制台是 cp1252（英文系统），直接 print 中文表头会
 # UnicodeEncodeError 崩在自检输出上；统一改 UTF-8，失败静默。
@@ -135,6 +141,8 @@ REPRO_POINTS = {
 }
 
 GATE_POINTS_VERIFY = {
+    # 只列参与计分的五项（合计 8 分）。verify_all 的 placeholder/numbers/consistency
+    # 不在此处计分：见模块 docstring 的口径说明。
     "compile": 2.0,
     "code": 2.0,
     "format": 2.0,
@@ -143,10 +151,36 @@ GATE_POINTS_VERIFY = {
 }
 GATE_POINTS_LATEX = 6.0
 GATE_POINTS_FIGURES = 6.0
+# verify_all 里 PASS 才给分的状态；SKIP/N/A/MISSING 一律 0 分且不记通过
+GATE_PASS_STATUSES = {"PASS"}
+GATE_NEUTRAL_STATUSES = {"N/A", "SKIP", "SKIPPED", "MISSING"}
 
 DEPS_FILES = ("requirements.txt", "requirements-dev.txt", "environment.yml", "environment.yaml", "pyproject.toml", "Pipfile")
 README_HINTS = (r"运行", r"复现", r"python\s+", r"执行", r"reproduce", r"usage", r"how\s+to\s+run")
-SEED_RE = re.compile(r"(?:random\.seed|np\.random\.seed|numpy\.random\.seed|torch\.manual_seed|seed|random_state|SEED)\s*[=:]\s*42\b")
+# 固定随机种子 = 42 的常见写法，两种形式都算：
+#   函数调用：np.random.seed(42) / torch.manual_seed(42) / np.random.default_rng(42) / RandomState(42)…
+#   关键字参数：seed=42 / random_state=42 / SEED = 42
+# 旧版只认「seed 后面紧跟 = 或 :」，于是工程师预设强制的 np.random.seed(42)、SKILL.md 推荐的
+# np.random.default_rng(42)、torch.manual_seed(42) 全部识别不到——只有 def f(seed=42) 这种签名才得分。
+# 值必须正好是 42：np.random.seed(7)、seed=421 不算。
+_SEED_CALL = (
+    r"(?:"
+    r"(?:np\.|numpy\.)?random\.seed"  # seed(42) / np.random.seed(42)
+    r"|torch\.(?:cuda\.)?manual_seed(?:_all)?"  # torch.manual_seed(42) / torch.cuda.manual_seed_all(42)
+    r"|tf\.random\.set_seed"
+    r"|(?:np\.|numpy\.)?(?:random\.)?default_rng"  # default_rng(42) / np.random.default_rng(42)
+    r"|np\.random\.(?:RandomState|MT19937|PCG64)"
+    r")\s*\(\s*42\s*\)"
+)
+_SEED_KW = r"(?<![\w.])(?:seed|seeds|random_seed|random_state|SEED)\s*[=:]\s*42\b"
+SEED_RE = re.compile(_SEED_CALL + "|" + _SEED_KW)
+
+
+def line_has_seed(line: str) -> bool:
+    """一行代码是否出现固定种子 42 的写法；行尾注释里的不算（注释掉的种子并没有生效）。"""
+    return bool(SEED_RE.search(line.split("#", 1)[0]))
+
+
 CODE_REF_RE = re.compile(r"\\(?:c|auto|eq)?ref\{([^}]*)\}")
 LABEL_RE = re.compile(r"\\label\{([^}]*)\}")
 
@@ -671,7 +705,7 @@ def score_reproducibility(layout: Layout) -> dict[str, Any]:
     seed_hit = None
     for path in sources:
         for lineno, line in enumerate(read_text(path).splitlines(), 1):
-            if SEED_RE.search(line):
+            if line_has_seed(line):
                 seed_hit = (path, lineno)
                 break
         if seed_hit:
@@ -684,7 +718,7 @@ def score_reproducibility(layout: Layout) -> dict[str, Any]:
             {
                 "dimension": "reproducibility",
                 "points": points["seed"],
-                "reason": "代码中未找到 seed=42 / random_state=42 之类的固定随机种子",
+                "reason": "代码中未找到固定随机种子 42（np.random.seed(42) / default_rng(42) / seed=42 / random_state=42 之类）",
                 "file": rel_posix(sources[0], layout.workspace) if sources else rel_posix(area, layout.workspace),
                 "line": 1,
             }
@@ -840,6 +874,17 @@ def run_figures(layout: Layout) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     return payload, meta
 
 
+def figures_pass_line() -> float:
+    """图表达标线（百分制）：与 check_figures.py 同源，读 values/thresholds.json 的 figures.minAvgScore。
+
+    旧版在 ratio 里硬编码 80.0；阈值文件一旦调整，两处就会各说各话。
+    """
+    try:
+        return float(get_threshold(load_thresholds(), "figures", "minAvgScore", 80.0))
+    except (TypeError, ValueError):
+        return 80.0
+
+
 def score_gates(
     layout: Layout,
     verify_payload: dict[str, Any] | None,
@@ -854,7 +899,7 @@ def score_gates(
     notes: list[str] = []
     score = 0.0
 
-    # verify_all 五项
+    # verify_all 中参与计分的五项（见 GATE_POINTS_VERIFY）
     checks = {}
     if verify_payload:
         checks = {item.get("id"): item for item in verify_payload.get("checks", []) if isinstance(item, dict)}
@@ -862,11 +907,11 @@ def score_gates(
         item = checks.get(check_id) or {}
         status = str(item.get("status", "MISSING")).upper()
         detail = str(item.get("detail", ""))
-        if status == "PASS":
+        if status in GATE_PASS_STATUSES:
             score += points
             notes.append(f"✓ verify_all/{check_id}: PASS")
             continue
-        if status in {"N/A", "SKIP", "SKIPPED", "MISSING"}:
+        if status in GATE_NEUTRAL_STATUSES:
             notes.append(f"· verify_all/{check_id}: {status}（{detail or '无输入'}）→ 0 分，不计通过")
             continue
         deductions.append(
@@ -915,7 +960,8 @@ def score_gates(
         notes.append(f"· check_figures: {figures_meta.get('detail', figures_meta.get('status'))} → 0 分")
     else:
         avg = float(figures_payload.get("avg_score_100", 0) or 0)
-        ratio = min(1.0, avg / 80.0)
+        pass_line = figures_pass_line()
+        ratio = min(1.0, avg / pass_line) if pass_line > 0 else 0.0
         got = round(GATE_POINTS_FIGURES * ratio, 2)
         score += got
         if got < GATE_POINTS_FIGURES:
@@ -923,7 +969,7 @@ def score_gates(
                 {
                     "dimension": "gates",
                     "points": round(GATE_POINTS_FIGURES - got, 1),
-                    "reason": f"图表质量均分 {avg:.1f}/100 低于达标线 80（{len(find_pngs(layout.solve_dir))} 张 PNG）",
+                    "reason": f"图表质量均分 {avg:.1f}/100 低于达标线 {pass_line:g}（{len(find_pngs(layout.solve_dir))} 张 PNG）",
                     "file": figures_meta.get("script", ""),
                     "line": 0,
                 }
@@ -1165,12 +1211,18 @@ def self_test(min_gap: float) -> int:
     ):
         if actual < expected * 0.999:
             failures.append(f"最小合规样例「{label}」仅 {actual}/{expected}")
-    # 门禁维度留 1 分余量：check_ai_taste.py 目前把 \begin/\section 等 LaTeX 环境
-    # 命令当作"句式重复"，任何结构完整的 .tex 都会误报（见 benchmarks/README.md）。
-    # 这是插件现有检查器的缺陷，bench 如实反映，不用夹具掩盖。
+    # 合规样例必须门禁满分。旧版这里留 1 分余量，是因为 check_ai_taste.py 曾把
+    # \begin/\section 等 LaTeX 环境命令当作"句式重复"（0.7.0 已修）；余量留着只会
+    # 让"合规样例被门禁误扣"这种回归悄悄通过自检。
     gates_score = ok_payload["dimensions"][4]["score"]
-    if gates_score < DIMENSION_MAX["gates"] - 1.0:
-        failures.append(f"最小合规样例「门禁串联」仅 {gates_score}/{DIMENSION_MAX['gates']}（允许 ai_taste 误报 -1）")
+    if gates_score < DIMENSION_MAX["gates"] - 0.05:
+        failures.append(
+            f"最小合规样例「门禁串联」仅 {gates_score}/{DIMENSION_MAX['gates']}（合规样例应得满分）"
+        )
+    # 缺陷样例的门禁必须低于合规样例：证明门禁真的在区分好坏，而不是两边都给满分
+    bad_gates = bad_payload["dimensions"][4]["score"]
+    if bad_gates >= DIMENSION_MAX["gates"] - 0.05:
+        failures.append(f"缺陷样例「门禁串联」拿到 {bad_gates}/{DIMENSION_MAX['gates']}，门禁未识别出缺陷")
     if bad_payload["total"] > ok_payload["total"] - min_gap:
         failures.append("缺陷样例未与合规样例拉开差距")
 

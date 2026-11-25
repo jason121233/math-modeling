@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """UltraMath — 图表质量审查（10 分制打分，百分制门禁）。
 
-审查维度:
-  1. 标注完整性 (3分) — 标题/轴标签/图例/数值标注（基于源码正则）
-  2. 配色科学性 (3分) — 色盲安全/colormap
-  3. 排版审美   (2分) — DPI/尺寸/背景色
-  4. 技术规范   (2分) — 文件大小/格式
+审查维度（每图 10 分，四维上限 3/3/2/2，全部取满才是 10 分）:
+  1. 标注完整性 (3分) — 基于源码正则：是否用 savefig 类调用规范保存、是否有轴标签、
+     热力图是否带数值标注（找不到对应源码时按中性 2.0/3 计，不因"没有 .py"扣分）；
+  2. 配色科学性 (3分) — 红绿同用扣 1 分；非推荐 colormap 每种扣 0.5 分；
+  3. 排版审美   (2分) — DPI(0/1/2) + 像素尺寸(0/1) + 背景是否纯白(0/0.5/1)，折算到 2 分；
+  4. 技术规范   (2分) — 文件大小/格式。
 
 用法::
 
@@ -20,6 +21,13 @@ v0.7.0 修复:
   不再要求目录名含"图片"而静默返回空；
 - 默认**不写**任何报告文件，仅 ``--report <path>`` 时落盘；
 - 新增 ``--json``；达标线读 values/thresholds.json 的 figures.minAvgScore（百分制）。
+
+v0.7.4 修复:
+- 排版审美折算错误：旧版 ``(DPI+尺寸+背景)/3`` 上限只有 1.33/2，任何图都白丢 0.67 分，
+  改为 ``/4*2``（四项取满 = 2 分）；
+- 非推荐 colormap 的扣分从"标注完整性"挪到"配色科学性"（总分不变，只纠正归属）；
+- 源码按 UTF-8(兼容 BOM) → GB18030 → GBK 读取，中文 Windows 另存的 GBK 脚本不再让
+  检查器直接崩溃。
 
 退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（缺 Pillow/numpy）。
 """
@@ -48,6 +56,7 @@ from review_loop.common import (  # noqa: E402
     get_threshold,
     load_thresholds,
     print_json,
+    read_text,
     setup_stdio,
 )
 
@@ -123,8 +132,11 @@ def check_dpi(filepath: str, min_dpi: float = 300) -> dict:
 
 
 def check_file_size(filepath: str) -> dict:
-    """检查文件大小。"""
-    size_kb = os.path.getsize(filepath) / 1024
+    """检查文件大小（读不到大小时记 0 分并说明，不让检查器崩溃）。"""
+    try:
+        size_kb = os.path.getsize(filepath) / 1024
+    except OSError as error:
+        return {"size_kb": 0, "score": 0, "issues": [f"无法读取文件大小: {error}"]}
     issues = []
     score = 2.0
     if size_kb < MIN_FILE_SIZE_KB:
@@ -152,9 +164,13 @@ def check_dimensions(filepath: str) -> dict:
 
 
 def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = None) -> dict:
-    """检查对应 .py 源码中的图表质量信号（正则启发式，加分制）。"""
+    """检查对应 .py 源码中的图表质量信号（正则启发式，加分制）。
+
+    返回 ``score`` = 标注完整性（0–3），``color_score`` = 配色科学性（0–3）；
+    两项分开扣分，colormap/红绿问题不再算到标注头上。
+    """
     issues: list[str] = []
-    score = 1.0
+    label_score = 1.0
     details: dict = {}
 
     # 按相对路径/图名推断问题号
@@ -193,8 +209,7 @@ def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = Non
     if matched_sources:
         for path in matched_sources:
             try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    all_code += handle.read()
+                all_code += read_text(path) + "\n"
             except OSError:
                 continue
     else:
@@ -202,8 +217,7 @@ def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = Non
             for name in files:
                 if name.endswith(".py") and "求解" in name:
                     try:
-                        with open(os.path.join(root, name), "r", encoding="utf-8") as handle:
-                            all_code += handle.read()
+                        all_code += read_text(os.path.join(root, name)) + "\n"
                     except OSError:
                         continue
         if not all_code:
@@ -211,6 +225,7 @@ def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = Non
             # 该维度按中性 2.0/3 计，并在报告里注明"未找到源码"，避免系统性误杀。
             return {
                 "score": 2.0,
+                "color_score": 3.0,
                 "source_missing": True,
                 "issues": ["未找到对应 Python 源码，标注完整性按中性 2.0/3 计"],
                 "details": {"source_missing": True},
@@ -223,31 +238,33 @@ def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = Non
 
     if re.search(r"save_figure|save_fig|savefig|to_png|write_png|imsave", all_code):
         details["uses_save_figure"] = True
-        score += 0.5
+        label_score += 0.5
     else:
         details["uses_save_figure"] = False
         issues.append("未使用 save_figure() 规范保存图表")
 
     if re.search(r"set_[xy]label|ylabel\s*=|xlabel\s*=|text_xy|draw_text", all_code):
         details["has_axis_labels"] = True
-        score += 0.5
+        label_score += 0.5
     else:
         details["has_axis_labels"] = False
         issues.append("图可能缺少轴标签")
 
     if "imshow" in all_code or "heatmap" in all_code:
         if re.search(r"(ax\.text|annotate|heatmap_with_values)", all_code):
-            score += 0.5
+            label_score += 0.5
         else:
             issues.append("热力图缺少数值标注")
-            score -= 0.5
+            label_score -= 0.5
 
+    # 配色科学性：红绿同用、非推荐 colormap 都只在这一维扣分
+    color_score = 3.0
     cmaps_found = re.findall(r"cmap\s*=\s*['\"]([^'\"]+)['\"]", all_code)
     details["cmaps_used"] = list(set(cmaps_found))
-    bad_cmaps = [cmap for cmap in cmaps_found if cmap not in RECOMMENDED_CMAPS and cmap not in {"gray", "Greys"}]
+    bad_cmaps = [cmap for cmap in dict.fromkeys(cmaps_found) if cmap not in RECOMMENDED_CMAPS and cmap not in {"gray", "Greys"}]
     if bad_cmaps:
         issues.append(f"非推荐 colormap: {bad_cmaps}")
-        score -= 0.5
+        color_score -= 0.5 * len(bad_cmaps)
 
     red_patterns = r"#B85042|#EE6677|#CC3311|TERRACOTTA|terracotta|WARM\[0\]"
     green_patterns = r"#7E9B7E|#228833|#117733|SAGE|sage|WARM\[1\]"
@@ -256,10 +273,16 @@ def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = Non
     details["colorblind_safe"] = not (has_red and has_green)
     if has_red and has_green:
         issues.append("代码中同时使用红绿色, 可能色盲不友好")
-        score -= 1.0
+        color_score -= 1.0
 
-    score = max(0, min(3.0, score))
-    return {"score": round(score, 1), "issues": issues, "details": details}
+    label_score = max(0, min(3.0, label_score))
+    color_score = max(0, min(3.0, color_score))
+    return {
+        "score": round(label_score, 1),
+        "color_score": round(color_score, 1),
+        "issues": issues,
+        "details": details,
+    }
 
 
 def check_background_color(filepath: str) -> dict:
@@ -329,10 +352,12 @@ def generate_report(png_files: list[str], solve_dir: str, thresholds: dict | Non
         py_info = check_py_source(name, solve_dir, rel_path)
         unicode_info = check_unicode_boxes(png_path)
 
-        layout_score = round((dpi_info["score"] + dim_info["score"] + bg_info["score"]) / 3, 1)
+        # 排版审美（上限 2 分）：DPI(0–2) + 尺寸(0–1) + 背景(0–1) 三项合计上限 4，折算到 2 分。
+        # 旧版 /3 的上限只有 1.33，任何图都会白丢 0.67 分。
+        layout_score = round((dpi_info["score"] + dim_info["score"] + bg_info["score"]) / 4 * 2, 1)
         dim_scores = {
             "标注完整性": round(py_info["score"], 1),
-            "配色科学性": 3.0 if py_info["details"].get("colorblind_safe", True) else 2.0,
+            "配色科学性": round(py_info.get("color_score", 3.0), 1),
             "排版审美": layout_score,
             "技术规范": round(size_info["score"], 1),
         }

@@ -16,7 +16,7 @@
 3. 不得把"代码能跑"当"结果可复现"：还要看跑出来的数是否等于论文里的数。
 4. 不得用"我算不出来"判错；判错必须给出**具体的错误位置与正确写法**，或给出复算过程。
 
-## 权重（合计 1.00，直接来自 presets/ultramath/agent.cordis.yml:59）
+## 权重（合计 1.00，来自 `../rubric.json` 的 `seats[C].weights`，与 presets/ultramath-reviewer/agent.cordis.yml 的权重表一致；照抄，不得改动）
 
 | 维度 | 权重 | 你要回答的问题 |
 |---|---|---|
@@ -28,9 +28,9 @@
 
 `weighted_total = round(sum(weight * score), 1)`。
 
-## 评分锚点（0–100 整数）
+## 评分锚点（0–100 整数；下面是 correctness 维度的锚点，其余四个维度见 `../rubric.json` 的 `dimensions.<name>.anchors`）
 
-- **60** 存在会改变结论的错误（公式错 / 单位错 / 算法逻辑错），或正文数字与 `冻结数字.json` 不一致。
+- **60** 存在会改变结论的错误（公式错 / 单位错 / 算法逻辑错），或正文数字与 `冻结数字.json` 不一致（作者给了能成立的解释时落此档；解释不通则进 `blockers`，见文末）。
 - **70** 主体正确但有局部错误（推导跳步、边界条件写错但不影响主结论），需修正后才能采信。
 - **85** 公式、量纲、算法与数据流均可复核且一致，抽查复算通过，错误仅限笔误级。
 - **95** 在 85 之上作者自行给出正确性论证（守恒 / 极限 / 与解析解或小规模穷举对比），并公开可运行的校验脚本。
@@ -52,7 +52,7 @@
   "seat": "C",
   "criteria": [
     {"name": "correctness", "weight": 0.35, "score": 0, "evidence": "式(9) 两侧量纲：左 … 右 …；抽查 3 数：…"},
-    {"name": "reproducibility", "weight": 0.25, "score": 0, "evidence": "无 requirements.txt、无 seed=42；run.py 第 12 行读入路径写死为 D:\\\\data"},
+    {"name": "reproducibility", "weight": 0.25, "score": 0, "evidence": "无 requirements.txt、无 seed=42；run.py 第 12 行读入路径写死为 D:\\data"},
     {"name": "summary", "weight": 0.10, "score": 0, "evidence": "摘要「误差 3.2%」 vs 表 2「3.7%」"},
     {"name": "modeling", "weight": 0.15, "score": 0, "evidence": "第 2 节假设 3 原文：「…」"},
     {"name": "results", "weight": 0.15, "score": 0, "evidence": "图 4 与表 5 趋势相反：…"}
@@ -60,10 +60,19 @@
   "weighted_total": 0.0,
   "implied_tier": "award | pass | revise | fail",
   "must_quote": ["最暴露错误的一句原文", "最体现严谨的一句原文"],
-  "blockers": ["数字对不上且无解释 / 代码无法运行导致结果不可复现 / 伪造数据；无则空数组"],
+  "blockers": [],
   "fix_one_thing": "一句话"
 }
 ```
 
-`implied_tier`：≥85 award；70–84.9 pass；60–69.9 revise；<60 fail。
-发现正文数字与 `冻结数字.json` 冲突且作者无解释、或核心结果无法复现，`blockers` 首条写明并给 fail。
+输出硬约束（`scripts/review_loop/blind_review.py` 会逐条校验，违反即整份卡作废）：
+
+- `criteria` 恰好 5 项，`name` 与 `weight` 照抄上表；也可写成 `dimensions` + `id`，但同一份卡内不要混用。
+- `evidence` 至少 4 个字符：复算过程、原文片段，或"式(9)""表 2"这样的定位。
+- `weighted_total` 建议省略、由机器计算；填写则必须等于 `round(sum(weight * score), 1)`。
+- `blockers` **没有阻断项必须是空数组 `[]`**，不要写"无""暂无"或任何说明文字——任何非空条目都会被当作一票否决。
+
+`implied_tier` 是你的自评档：≥85 award；70–84.9 pass；60–69.9 revise；<60 fail。仅供参考，
+最终结论由 blind_review 对三席统一判定。
+数字对账的两种结果要分清：**不一致且作者无解释**、核心结果无法复现、伪造数据 → 写进 `blockers`，
+`implied_tier` 给 fail；**不一致但解释成立**（四舍五入、单位换算）→ correctness 压到 60 档并在 evidence 写明解释是否成立。

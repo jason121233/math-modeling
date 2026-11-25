@@ -1,11 +1,11 @@
 {
-  "$comment": "APMCM 三席盲评评分基准。权重与 presets/*/agent.cordis.yml 逐字一致（由 scripts/bench_apmcm.py --self-test 校验），阈值引用 values/thresholds.json，不另立口径。改权重必须先改预设，再改本文件。",
-  "version": "1.0.0",
-  "updated": "2026-11-24",
+  "$comment": "APMCM 三席盲评评分基准。席位权重与 presets/ultramath、presets/ultramath-reviewer 中的权重表一致，机器口径以 scripts/review_loop/blind_review.py 的 SEAT_WEIGHTS 为准（scripts/tests/test_blind_review.py 断言 SEAT_WEIGHTS、本文件 seats[*].weights 与两份预设的权重行三处逐项相等）。阈值引用 values/thresholds.json，不另立口径。改权重必须先改两份预设，再改本文件，最后跑该测试。",
+  "version": "1.1.0",
+  "updated": "2026-11-25",
   "contest": "APMCM（亚太地区大学生数学建模竞赛，Asia and Pacific Mathematical Contest in Modeling）",
   "source_of_truth": {
-    "weights": "presets/ultramath/agent.cordis.yml:57-59 与 presets/ultramath-reviewer/agent.cordis.yml:82-84（两处逐字一致）",
-    "thresholds": "values/thresholds.json:9-15 (blindReview)",
+    "weights": "presets/ultramath/agent.cordis.yml 与 presets/ultramath-reviewer/agent.cordis.yml 的席位权重表（两处须一致）；机器口径 = scripts/review_loop/blind_review.py 的 SEAT_WEIGHTS",
+    "thresholds": "values/thresholds.json 的 blindReview 节（seats / floor / awardScore / spreadRecheck）",
     "template": "templates/论文/论文.tex（章节结构与 \tableofcontents / \newpage 禁令）",
     "numbers": "求解目录下的 冻结数字.json（关键数字唯一来源）"
   },
@@ -17,6 +17,7 @@
     "weight_sum": 1.0
   },
   "tiers": {
+    "$comment": "tiers 是单席 weighted_total 的刻度，供评审席自评 implied_tier。最终结论由 blind_review 对三席统一给出，verdict 只有 pass / award / fail / incomplete：单席 < 70（含 revise 档）在最终判定里一律按不通过处理。",
     "award": {
       "min": 85,
       "label": "国一档（对应 thresholds.blindReview.awardScore=85）",
@@ -43,10 +44,13 @@
   "decision_rules": {
     "seats": 3,
     "seat_independence": "三席独立盲评：每席只拿渲染后的 PDF + 产物清单，不共享上下文、不告知目标档与阈值（避免评分锚定）。",
+    "degraded_mode": "只到场 1–2 席（或显式 --seats 1/2）时为降级评审：照常判定，但输出 degraded=true、退出码 3，下游不得当作三席盲评通过；缺席席位的评分卡缺失不算结构错误。",
     "floor_rule": "任一席 weighted_total < 70（thresholds.blindReview.floor）即不通过，不取平均。",
-    "spread_rule": "同一维度席间差 > 20 分（spreadRecheck）视为证据冲突，带证据重评，不取平均。",
-    "award_rule": "三席 weighted_total 均 >= 85 才判国一档；单席 >= 85 但其它席 < 85 判 pass 并记录分歧点。",
-    "no_averaging": "严禁用平均分掩盖分歧；报告必须逐席列出 criteria 分数与证据。"
+    "blocker_rule": "任一席 blockers 非空即不通过（阻断项一票否决），加权分不能抵消。",
+    "spread_rule": "同一维度席间极差 > 20 分（spreadRecheck）视为证据冲突，带证据重评，不取平均。",
+    "near_identical_rule": "同一维度席间极差 < 5 分只作提示（near_identical：疑似三席未独立盲评），不改变判定。",
+    "award_rule": "在无阻断项且各席加权总分均不低于 floor 的前提下（见 blocker_rule / floor_rule，二者优先判定），任一席 weighted_total >= 85 且该席所有维度均 >= 70（floor）即判国一档（award），同时记录席间分歧；各席均过 floor 但无席达到该条件判 pass。",
+    "no_averaging": "严禁用平均分掩盖分歧；报告必须逐席列出 dimensions 分数与证据。"
   },
   "anchors": {
     "$comment": "四档锚点是全维共用的刻度尺；每个维度只描述该维度在这一刻度上应看到什么。分数必须落在最接近的一档，不得写 83 这种没有锚点依据的数字。",
@@ -196,39 +200,70 @@
     "no_proxy_grading": "评审只读提交物本身，不读作者的其他仓库、不读题目参考解；需要外部事实时标注「未验证」。",
     "numbers_check": "涉数字的判定必须与 冻结数字.json 或论文表格逐项对照，不得凭印象。",
     "missing_is_missing": "产物缺失按缺失计分，不用「可能作者有但没交」来加回分数。",
-    "integrity_veto": "发现编造数据、伪造引用、与 冻结数字.json 冲突且无法解释，直接判 fail 并在报告首行标注。"
+    "integrity_veto": "发现编造数据、伪造引用、与 冻结数字.json 冲突且无法解释，写入该席 blockers（blind_review 据此一票否决判 fail，并在 seats_with_blockers 里列出），implied_tier 给 fail。"
   },
   "output_schema": {
-    "seat": "A | B | C",
-    "criteria": "[{name, weight, score, evidence}]",
-    "weighted_total": "number, 1 decimal",
-    "implied_tier": "award | pass | revise | fail",
+    "$comment": "评审席每席一份 JSON，写到 <workspace>/审稿/seat-{a,b,c}.json，由 scripts/review_loop/blind_review.py 校验计分。键名 dimensions/id 为规范名；criteria/name 是兼容别名，两者都收，但同一份卡内不要混用。",
+    "seat": "A | B | C（须与文件名 seat-{a,b,c}.json 一致）",
+    "problem": "可选，赛题名（如 2023B）",
+    "dimensions": "[{id, weight, score, evidence}]：id ∈ 九维且恰好是该席位的维度集；weight = 本文件 seats[*].weights 对应值（±0.005），权重和 = 1.00（±0.01）；score 为 0–100 的有限数字；evidence 为论文原文片段或页码/章节定位（≥4 字符）",
+    "weighted_total": "可选。填写则必须等于 Σ score×weight（±0.05），否则整份卡判非法",
+    "implied_tier": "award | pass | revise | fail（评审席自评，仅供参考，不参与最终判定）",
     "must_quote": "[string]",
-    "blockers": "[string]",
+    "blockers": "[string 或 {id, claim, evidence}]：claim 非空；非空即一票否决",
     "fix_one_thing": "string（只给一条最值得改的）"
   },
   "json_schema": {
     "type": "object",
-    "required": ["seat", "criteria", "weighted_total", "implied_tier"],
+    "required": ["seat"],
+    "anyOf": [
+      {"required": ["dimensions"]},
+      {"required": ["criteria"]}
+    ],
     "properties": {
       "seat": {"enum": ["A", "B", "C"]},
-      "criteria": {
+      "problem": {"type": "string"},
+      "dimensions": {
         "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "required": ["id", "weight", "score", "evidence"],
+          "properties": {
+            "id": {"type": "string", "enum": ["summary", "modeling", "results", "writing", "completeness", "innovation", "evidence", "correctness", "reproducibility"]},
+            "weight": {"type": "number", "minimum": 0, "maximum": 1},
+            "score": {"type": "number", "minimum": 0, "maximum": 100},
+            "evidence": {"type": "string", "minLength": 4}
+          }
+        }
+      },
+      "criteria": {
+        "$comment": "dimensions 的兼容别名：元素用 name 代替 id，其余字段相同。",
+        "type": "array",
+        "minItems": 1,
         "items": {
           "type": "object",
           "required": ["name", "weight", "score", "evidence"],
           "properties": {
-            "name": {"type": "string"},
+            "name": {"type": "string", "enum": ["summary", "modeling", "results", "writing", "completeness", "innovation", "evidence", "correctness", "reproducibility"]},
             "weight": {"type": "number", "minimum": 0, "maximum": 1},
             "score": {"type": "number", "minimum": 0, "maximum": 100},
-            "evidence": {"type": "string", "minLength": 1}
+            "evidence": {"type": "string", "minLength": 4}
           }
         }
       },
       "weighted_total": {"type": "number", "minimum": 0, "maximum": 100},
       "implied_tier": {"enum": ["award", "pass", "revise", "fail"]},
       "must_quote": {"type": "array", "items": {"type": "string"}},
-      "blockers": {"type": "array", "items": {"type": "string"}},
+      "blockers": {
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {"type": "string", "minLength": 1},
+            {"type": "object", "required": ["claim"], "properties": {"id": {"type": "string"}, "claim": {"type": "string", "minLength": 1}, "evidence": {"type": "string"}}}
+          ]
+        }
+      },
       "fix_one_thing": {"type": "string"}
     }
   }

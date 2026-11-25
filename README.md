@@ -108,8 +108,9 @@ Phase 0 读题 → Phase 0.5 框架 →[门禁1]→ Phase 1 推导 → Phase 2 �
 ├─ SKILL.md
 ├─ 模型库/            # 模型、方法选择、图表规范、LaTeX 排版、论文架构……（篇数以目录为准）
 ├─ templates/论文/    # cumcmthesis 多文件模板 + merge_tex.py
+├─ templates/审稿/    # 评分卡.md（三席评分卡 JSON 的字段模板）
 ├─ scripts/           # check_figures.py / check_ai_taste.py / check_latex_log.py
-│  └─ review_loop/    # 确定性审稿引擎
+│  └─ review_loop/    # 确定性审稿引擎：verify_all / gates / blind_review / engine / evidence / adjudicate / state / freeze_stamp
 └─ values/thresholds.json
 ```
 
@@ -120,6 +121,8 @@ PROJECT_ROOT/
 ├─ 求解/
 │  ├─ 进度.md                    # phase/status/current + 6 行阶段表
 │  ├─ 求解计划.md
+│  ├─ verifier-report.md         # Phase 2.5 验算报告，含一行 `分歧率：x%`
+│  ├─ 运行说明.md / requirements.txt   # 可复现材料：环境、执行顺序、种子、依赖清单
 │  ├─ 模型推导/
 │  │  ├─ 框架设计.md
 │  │  └─ 问题1_数学推导.md
@@ -134,7 +137,8 @@ PROJECT_ROOT/
 │  └─ 论文.pdf
 └─ 审稿/
    ├─ seat-a.json / seat-b.json / seat-c.json   # 三席盲评评分卡（blind_review.py 可判）
-   └─ 审查清单.md                # 逐项 ✅/❌ + 修复建议 + 盲评 verdict
+   ├─ 审查清单.md                # 逐项 ✅/❌ + 修复建议 + 盲评 verdict
+   └─ 审稿结果/round-<N>/         # 每轮机器可读的评审发现（engine.py 记账用）
 ```
 
 ## 质量门禁
@@ -144,27 +148,27 @@ PROJECT_ROOT/
 | 门禁 | 指标 | 通过标准 |
 | --- | --- | --- |
 | Phase 0.5 框架 | 四项结构 | 一句话核心思想、核心量 ≤3、N 问递进映射（N = 题目小问数）、命题树 ≤2 层，齐全 |
-| Phase 2 编码 | 产物 | 代码实际运行；每题 `结果/*.csv` 与 `图片/*.png` 非空 |
-| Phase 2.5 验算 | 分歧率 | `< 0.10` PASS；`0.10–0.30` SUSPECT（必须证据仲裁）；`> 0.30` FAIL |
+| Phase 2 编码 | 产物 | 代码实际运行；每题 `结果/*.csv` 与 `图片/*.png` 非空；依赖清单与运行说明到位 |
+| Phase 2.5 验算 | 分歧率 | `< 0.10` PASS；`0.10–0.30` SUSPECT（必须证据仲裁）；`> 0.30` FAIL；报告写入 `求解/verifier-report.md` |
 | Phase 3 编译 | 日志 | `xelatex` 连跑 2 遍；`check_latex_log.py` 退出码 0（`!` 错误行 0） |
 | Phase 3 图表 | 规范分 | 平均分 ≥ 80；图片 DPI ≥ 300 |
-| Phase 3 文风 | AI 味 | 平均分 ≥ 80 |
-| 数字一致性 | 不一致数 | 摘要/正文/结论/表格与冻结数字不一致 = 0 |
-| Phase 4 审稿 | 评分 | 3 席评审；awardScore ≥ 85，底线 70；席间分差 > 20 触发复核 |
+| Phase 3 文风 | AI 味 | 平均分 ≥ 80；**只对中文论文判定**，英文竞赛论文（如 APMCM）该规则 SKIP，需显式 `--soft ai_taste` |
+| 数字一致性 | 不一致数 | 摘要/正文/结论/表格与冻结数字不一致 = 0；跨位置（区间算术、表格/引文溯源）自洽 |
+| Phase 4 审稿 | 评分 | 3 席评审；任一席 ≥ 85 且该席无单维 < 70 为国一档；任一席 < 70 或任一席有阻断项即不通过；同维席间分差 > 20 触发复核 |
 
 门禁是命令行的、可复现的；不是"审稿人觉得还行"。
 
 确定性门禁一条命令跑完，判分交给脚本而不是感觉：
 
 ```bash
-# 六项门禁（编译日志 / 代码 / 格式与交叉引用 / 图表 / AI 味 / 数字一致性）
+# 八项门禁（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 数字一致性 / 跨位置一致性）
 python "$SKILL_ROOT/scripts/review_loop/verify_all.py" 2026A --root . --json
 
 # 三席盲评（读 审稿/seat-{a,b,c}.json，校验权重与证据，算加权分）
 python "$SKILL_ROOT/scripts/review_loop/blind_review.py" . --require-award
 ```
 
-`verify_all.py` 退出码：`0` 全过 / `1` 有阻断项（含交付清单必备产物缺失 `missing`）/ `2` 参数或工作区错误 / `3` 缺依赖未验证——**`3` 必须人工复核，不得当通过**。
+`verify_all.py` 退出码：`0` 全过 / `1` 有阻断项（含交付清单必备产物缺失 `missing`）/ `2` 参数或工作区错误 / `3` 有检查项未能验证（缺依赖，或英文论文的 AI 味规则不适用）——**`3` 必须人工复核，不得当通过**；确认无风险后用 `--soft <检查项>` 显式降级再重跑。
 
 ## 基准测试
 
@@ -177,7 +181,7 @@ python scripts/bench_apmcm.py --self-test         # 合规样例 vs 缺陷样例
 python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评测.md
 ```
 
-评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。当前干净仓库基线：合规样例 **100.0**，缺陷样例 **26.9**（断言要求合规 ≥60 且分差 ≥20）。
+评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。当前干净仓库基线：合规样例 **100.0**，缺陷样例 **25.9**（断言要求合规样例门禁满分、缺陷样例门禁不得满分，且合规 ≥60、分差 ≥20）。缺陷样例由 26.9 降到 25.9：它的正文只有一百多字，AI 味规则不再"字数不足也打分"，而是按 SKIP 记 0 分。
 
 语料缺口不掩饰，逐条记在 `benchmarks/apmcm/MISSING.md`（部分附件在微云、获奖论文只有节选、奖项等级不可考）。评测器测的是结构、数字、可复现性与门禁噪声，**不判断模型对不对**。
 
@@ -193,7 +197,7 @@ python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评
 
 ## 故障排查
 
-完整的 12 条"现象 → 先查什么 → 修复 → 验证"见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)。下面是高频几条。
+完整的 20 条"现象 → 先查什么 → 修复 → 验证"见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)（1–12 安装/同步/宿主，13–20 评审闭环运行期）。下面是高频几条。
 
 **预设看不到**
 

@@ -10,15 +10,24 @@ v0.7.0 起门禁逻辑**内联**在本文件（不再执行仓库里不存在的
     python scripts/review_loop/gates.py verifier <题号> [--root ROOT]
     python scripts/review_loop/gates.py paper <题号> [--root ROOT]
 
-paper 门禁至少覆盖：编译产物存在性、check_latex_log 结果、图表/AI 味分数、
-数字一致性（后四项由 verify_all 汇总）。
+各门判定口径：
+- framework：``求解/模型推导/框架设计.md`` 存在且含 核心思想/核心量/递进/命题树；
+- derivation：每个 ``问题*_数学推导.md`` 非空（≥200 字符）且含量纲/单位分析；
+- coding：每个 ``求解/问题*/`` 都有可编译的 ``.py`` 脚本，且 ``结果/``、``图片/`` 非空；
+- verifier：``求解/verifier-report.md`` 非空，且报告里的"分歧率"按 ``thresholds.verify``
+  判定——< passBelow PASS；passBelow~failAbove 为 SUSPECT，**必须出现仲裁结论**；
+  > failAbove FAIL（回退 Phase 2）。报告里找不到"分歧率: x%"只记 WARN（不阻断）；
+- paper：编译产物存在 + ``verify_all`` 八项里的论文侧全部通过。编译产物缺失（无 TeX）与
+  上游产物（``code``/``figures``）允许 N/A；``format``/``placeholder``/``ai_taste``/
+  ``numbers``/``consistency`` 缺产物即失败——论文本身没写完不能算过。
 
-退出码: 0 通过 / 1 不通过 / 2 输入或环境错误。
+退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 有检查项未能验证（仅 paper 门：缺依赖、规则不适用）。
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -32,6 +41,7 @@ from review_loop.common import (  # noqa: E402
     EXIT_FAIL,
     EXIT_INPUT,
     EXIT_OK,
+    get_threshold,
     load_thresholds,
     print_json,
     read_text,
@@ -39,6 +49,8 @@ from review_loop.common import (  # noqa: E402
 )
 from review_loop.verify_all import (  # noqa: E402
     _dir_has_files,
+    _syntax_check,
+    exit_code_for,
     resolve_workspace,
     summarize_checks,
     verify_all,
@@ -48,6 +60,15 @@ setup_stdio()
 
 FRAMEWORK_KEYS = ("核心思想", "核心量", "递进", "命题树")
 _CHECK_STATUSES = {"PASS", "FAIL", "WARN", "SKIP", "N/A", "ERROR"}
+# paper 门允许缺失（N/A）的上游/环境项：无 TeX、求解侧代码与图片由 coding 门禁负责
+PAPER_ALLOWED_MISSING = ("compile", "code", "figures")
+_MIN_REPORT_CHARS = 100
+# 验算报告里的分歧率：只认带分隔符的写法（"分歧率：8.0%" / "- **分歧率**: 0.08"），
+# 避免把阈值说明"分歧率 <10% 判 PASS"误读成实测值
+_RATE_PATTERNS = (
+    re.compile(r"\*\*\s*分歧率\s*\*\*\s*[:：=]\s*([0-9]+(?:\.[0-9]+)?)\s*(%|％)?"),
+    re.compile(r"^\s*[-*>\s]*(?:分歧率|不一致率|差异率)\s*[:：=]\s*([0-9]+(?:\.[0-9]+)?)\s*(%|％)?", re.M),
+)
 
 
 def _check(check_id: str, status: str, detail: str, **extra: Any) -> dict[str, Any]:
@@ -126,7 +147,7 @@ def gate_derivation(workspace: Path) -> dict[str, Any]:
 
 
 def gate_coding(workspace: Path) -> dict[str, Any]:
-    """编码门禁:每个问题的 结果/ 与 图片/ 均非空。"""
+    """编码门禁:每个问题都有可编译的 .py 脚本，且 结果/ 与 图片/ 均非空。"""
     solve_dir = workspace / "求解"
     if not solve_dir.is_dir():
         return _finish("coding", [_check("coding_dir", "FAIL", "无 求解/")], empty=["求解"])
@@ -143,26 +164,92 @@ def gate_coding(workspace: Path) -> dict[str, Any]:
         ]
         if missing:
             empty.append(f"{question_dir.name}({','.join(missing)})")
-        checks.append(
-            _check(
-                f"coding:{question_dir.name}",
-                "PASS" if not missing else "FAIL",
-                "结果/图片非空" if not missing else "空: " + ", ".join(missing),
-            )
-        )
+        # 脚本：题目目录下直接放着的 .py（约定名 问题X_求解.py），至少一个且语法可编译
+        scripts = sorted(question_dir.glob("*.py"))
+        problems: list[str] = []
+        if not scripts:
+            problems.append("无 .py 脚本（约定 问题X_求解.py）")
+        else:
+            problems.extend(_syntax_check(scripts))
+        status = "PASS" if not missing and not problems else "FAIL"
+        detail = []
+        detail.append("结果/图片非空" if not missing else "空: " + ", ".join(missing))
+        detail.append(f"{len(scripts)} 个脚本语法通过" if scripts and not problems else "; ".join(problems))
+        checks.append(_check(f"coding:{question_dir.name}", status, "; ".join(detail)))
     return _finish("coding", checks, empty=empty)
 
 
-def gate_verifier(workspace: Path) -> dict[str, Any]:
-    """验算门禁:verifier-report.md 存在且非空。"""
+def parse_disagreement_rate(text: str) -> float | None:
+    """从验算报告里取"分歧率"（百分数）。
+
+    接受 ``分歧率：8.0%``、``分歧率: 8``、``- **分歧率**: 0.08``（≤1 且无 % 视为小数）；
+    只认带 ``:``/``：``/``=`` 分隔符的写法，取第一处。找不到返回 None。
+    """
+    for pattern in _RATE_PATTERNS:
+        match = pattern.search(text)
+        if match is None:
+            continue
+        value = float(match.group(1))
+        percent = match.group(2) is not None
+        if not percent and value <= 1.0:
+            value *= 100.0
+        return round(value, 4)
+    return None
+
+
+def _rate_verdict(rate: float, thresholds: dict[str, Any] | None) -> tuple[str, str]:
+    """按 thresholds.verify 判定分歧率：< passBelow PASS；区间内 SUSPECT；> failAbove FAIL。"""
+    pass_below = float(get_threshold(thresholds, "verify", "passBelow", 0.10)) * 100.0
+    fail_above = float(get_threshold(thresholds, "verify", "failAbove", 0.30)) * 100.0
+    epsilon = 1e-9
+    if rate < pass_below - epsilon:
+        return "PASS", f"分歧率 {rate:g}% < {pass_below:g}%"
+    if rate > fail_above + epsilon:
+        return "FAIL", f"分歧率 {rate:g}% > {fail_above:g}%（回退 Phase 2）"
+    return "SUSPECT", f"分歧率 {rate:g}% 在 [{pass_below:g}%, {fail_above:g}%] 区间"
+
+
+def gate_verifier(workspace: Path, thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+    """验算门禁:verifier-report.md 存在、非空，且分歧率落在 PASS 区间（SUSPECT 须附仲裁）。"""
     path = workspace / "求解/verifier-report.md"
     if not path.is_file():
         return _finish("verifier", [_check("verifier_report", "FAIL", "verifier-report.md 缺失")])
-    length = len(read_text(path).strip())
-    return _finish(
-        "verifier",
-        [_check("verifier_report", "PASS" if length >= 100 else "FAIL", f"验算报告 {length} 字符" + ("" if length >= 100 else "(过短)"))],
-    )
+    text = read_text(path)
+    length = len(text.strip())
+    checks: list[dict[str, Any]] = [
+        _check(
+            "verifier_report",
+            "PASS" if length >= _MIN_REPORT_CHARS else "FAIL",
+            f"验算报告 {length} 字符" + ("" if length >= _MIN_REPORT_CHARS else "(过短)"),
+        )
+    ]
+    rate = parse_disagreement_rate(text)
+    if rate is None:
+        checks.append(
+            _check(
+                "verifier_rate",
+                "WARN",
+                "未找到形如「分歧率：8.0%」的实测值，无法按 verify 阈值判定（请写明分歧率）",
+                rate=None,
+            )
+        )
+        return _finish("verifier", checks, rate=None)
+
+    verdict, detail = _rate_verdict(rate, thresholds)
+    if verdict == "SUSPECT":
+        # 可疑区间必须证据仲裁：报告里出现"仲裁"才算处置到位
+        arbitrated = "仲裁" in text
+        checks.append(_check("verifier_rate", "PASS" if arbitrated else "FAIL", detail, rate=rate, verdict=verdict))
+        checks.append(
+            _check(
+                "verifier_arbitration",
+                "PASS" if arbitrated else "FAIL",
+                "SUSPECT 区间已附仲裁结论" if arbitrated else "SUSPECT 区间未做证据仲裁（报告需写明仲裁过程与结论）",
+            )
+        )
+    else:
+        checks.append(_check("verifier_rate", verdict, detail, rate=rate, verdict=verdict))
+    return _finish("verifier", checks, rate=rate)
 
 
 def gate_paper(
@@ -171,13 +258,15 @@ def gate_paper(
     scripts_dir: Path | str | None = None,
     thresholds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """论文门禁:编译产物存在 + 论文侧检查（格式/AI 味/数字一致）全部通过。
+    """论文门禁:编译产物存在 + 论文侧检查（格式/占位符/AI 味/数字一致/跨处一致）全部通过。
 
     论文门禁只对论文侧负责,上游产物（``求解/`` 的代码与图片）由 coding 门禁管,
-    因此 ``compile``/``code``/``figures`` 允许 N/A;但 ``format``/``ai_taste``/
-    ``numbers`` 缺产物即失败——论文本身没写完不能算过。
+    无 TeX 属环境事实,因此 ``compile``/``code``/``figures`` 允许 N/A;但 ``format``/
+    ``placeholder``/``ai_taste``/``numbers``/``consistency`` 缺产物即失败——论文本身
+    没写完不能算过。产物在但没验证成（缺依赖、英文论文规则不适用）计入 ``unverified``，
+    CLI 退出码为 3，不能当通过。
     """
-    allowed_missing = ("compile", "code", "figures")
+    allowed_missing = PAPER_ALLOWED_MISSING
     workspace = resolve_workspace(root, problem)
     tex_path = workspace / "论文/论文.tex"
     pdf_path = workspace / "论文/论文.pdf"
@@ -213,7 +302,7 @@ def _run_gate(
         "framework": lambda: gate_framework(workspace),
         "derivation": lambda: gate_derivation(workspace),
         "coding": lambda: gate_coding(workspace),
-        "verifier": lambda: gate_verifier(workspace),
+        "verifier": lambda: gate_verifier(workspace, thresholds),
         "paper": lambda: gate_paper(root, problem, scripts_dir, thresholds),
     }
     if name not in dispatch:
@@ -221,13 +310,21 @@ def _run_gate(
     return dispatch[name]()
 
 
+def exit_code_for_gate(payload: dict[str, Any]) -> int:
+    """门禁结果 → 退出码。paper 门沿用 verify_all 口径（未能验证 → 3），其余 0/1。"""
+    if payload.get("gate") == "paper":
+        return exit_code_for(payload)
+    return EXIT_OK if payload.get("passed", False) else EXIT_FAIL
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="UltraMath 确定性阶段门禁（输出结构化 JSON）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "paper 门禁包含: 编译产物存在性、check_latex_log 结果、图表/AI 味分数、数字一致性。\n"
-            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误。"
+            "verifier 门: 报告须写明「分歧率：x%」；< passBelow PASS，passBelow~failAbove 须附仲裁，> failAbove FAIL。\n"
+            "paper 门包含: 编译产物存在性、check_latex_log 结果、图表/占位符/AI 味分数、数字一致性、跨处数字一致。\n"
+            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 有检查项未能验证(paper 门)。"
         ),
     )
     parser.add_argument("gate", choices=["framework", "derivation", "coding", "verifier", "paper"])
@@ -250,7 +347,7 @@ def main() -> None:
         print_json({"gate": args.gate, "passed": False, "error": str(error)})
         sys.exit(EXIT_INPUT)
     print_json(payload)
-    sys.exit(EXIT_OK if payload.get("passed", False) else EXIT_FAIL)
+    sys.exit(exit_code_for_gate(payload))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # 架构
 
-本文描述 dsh-ultramath 0.7.0 的运行时结构：**声明式装载**（预设）与**运行时落盘**（技能）两条链路，以及 Phase 0–4 的产物数据流。
+本文描述 dsh-ultramath 0.7.4 的运行时结构：**声明式装载**（预设）与**运行时落盘**（技能）两条链路，以及 Phase 0–4 的产物数据流与评审闭环。
 
 ## 总览
 
@@ -101,11 +101,11 @@ scripts/review_loop/ ──────────┘
 ```
 
 - 源目录：`skills/模型库`、`templates`、`values` 按 basename 落位；`scripts/` 只取顶层 `check_*.py` 与 `review_loop/`。
-- 落位前校验（`auditSkillTree`）：`SKILL.md` frontmatter 与必要章节、`模型库/`、`templates/论文/论文.tex`、`scripts/check_latex_log.py`、`values/thresholds.json`。校验失败时**目标保持原状**，不会留下半成品。
+- 落位前校验（`auditSkillTree`）：`模型库/` 非空，且 `REQUIRED_SKILL_FILES` 清单里的每个文件都在——`SKILL.md`（frontmatter 与必要契约）、`templates/论文/论文.tex`、`values/thresholds.json`、三个 `scripts/check_*.py`、`scripts/review_loop/` 的全部 12 个模块与 `findings_schema.json`。清单就是门禁/评审脚本的完整 import 闭包，缺任何一个，模型都会到 Phase 3/4 才撞上 `ModuleNotFoundError`。校验失败时**目标保持原状**，不会留下半成品；日志会点名缺的是哪个文件。
 - 幂等：内容一致则跳过（`treeIsCurrent`），不重复写盘。
 - 文件类型：只对扩展名明确的文本资产统一 LF 行尾；PNG、字体等二进制按原始字节复制和比较，不能经过 UTF-8 解码。
 - 崩溃恢复：启动先检查 `.ultramath-previous`。目标目录缺失时先恢复旧版本，目标已完整落位时清理旧备份；该步骤发生在新包暂存审计之前，因此新包损坏也不会让旧技能消失。
-- 并发：`<skills>/.ultramath.lock` 加锁；进程崩溃留下的陈旧锁会被回收；多 profile 共用 `~/.dsh/skills` 时串行执行。
+- 并发：`<skills>/.ultramath.lock` 加锁；进程崩溃留下的陈旧锁（mtime 超过 60 秒）会被回收——回收用 **rename 认领**（把锁文件原子改名后删除），只有一个进程能成功，其余回到创建循环重新竞争；直接 `unlink` 会让两个同时判定"陈旧"的进程删掉对方的新锁、双双进入临界区。活跃进程持锁时等待方超时失败且不改目标。`retire`（退役旧技能目录）只接受纯目录名，`../`、绝对路径与 `.` 开头的内部目录名一律拒绝。
 - 目标目录 `~/.dsh/skills/ultramath` 由 DSH 的 skill-filesystem 从 `~/.dsh/skills` 用户根发现。**不要手改**，下次启动会被覆盖。
 - 配置：`enabled`（默认 true）、`skillRoot`（默认空 → `~/.dsh/skills`）、`announceToAgent`（默认 false；开启后注入 ≤120 token 提示，仅在同步成功后注入）。
 
@@ -133,9 +133,23 @@ Phase 0 读题 ──► Phase 0.5 框架 ──[门禁1]──► Phase 1 推�
 ```
 
 - 每个阶段的状态与交接写在 `求解/进度.md`（frontmatter `phase/status/current` + 6 行阶段表）。
-- Phase 2.5 由主控派 subagent 执行，验算员**禁止读取**推导文件，只拿结果与冻结数字，避免同源错误。
-- Phase 3 编译门禁用 `check_latex_log.py` 判定 `!` 错误行；图表与文风分别用 `check_figures.py`、`check_ai_taste.py`。
-- Phase 4 用 `scripts/review_loop/` 的确定性引擎与 9 条阻断项；评分与阈值来自 `values/thresholds.json`（3 席、awardScore 85、floor 70、席间分差 20 触发复核）。
+- Phase 2.5 由主控派 subagent 执行，验算员**禁止读取**推导文件，只拿结果与冻结数字，避免同源错误；报告写到 `求解/verifier-report.md`，`gates.py verifier` 机器判定（`分歧率：x%`，SUSPECT 档必须有仲裁结论）。
+- Phase 3 编译门禁用 `check_latex_log.py` 判定 `!` 错误行；图表与文风分别用 `check_figures.py`、`check_ai_taste.py`。交付前 `verify_all.py` 八项一次跑完：编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 数字一致性 / 跨位置一致性。
+- Phase 4 用 `scripts/review_loop/` 的确定性引擎与 9 条阻断项；评分与阈值来自 `values/thresholds.json`（3 席、awardScore 85、floor 70、席间分差 20 触发复核）。`blind_review.py` 机器判定：任一席有阻断项或任一席 <70 即不通过，任一席 ≥85 且该席无单维 <70 为国一档；重评只进 `recheck_dimensions`，不改写判定。
+
+**评审闭环（`scripts/review_loop/`）**——Phase 4 的"提出 → 裁决 → 修复 → 复验 → 收敛"全部落成可重放的账本：
+
+| 脚本 | 职责 | 退出码 |
+| --- | --- | --- |
+| `verify_all.py` | 八项一键门禁；工作区解析规则：带 `求解/` 或 `论文/` 标记的目录优先，其次 `<root>/<题号>/` | 0 / 1 / 2 / 3（有检查项未能验证） |
+| `gates.py` | 阶段门禁：`framework` / `derivation` / `coding` / `verifier` / `paper` | 0 / 1 / 2；`paper` 门另有 3（有检查项未能验证） |
+| `blind_review.py` | 三席评分卡结构校验（九维、席位维度集、权重和、证据长度）与判定 | 0 / 1 / 2 / 3（席位不足或 `--seats 1` 降级） |
+| `evidence.py` | 证据命令执行器：**显式白名单、默认拒绝**，只跑随包只读检查器与带判定选项的 git 只读子命令，绝不经过 shell | 0 证实 / 1 证伪或被拒 / 2 参数错误 / 3 不可用 |
+| `adjudicate.py` | 单轮裁决：schema 校验 → 去重 → 跑证据 → 按 `evidence_expect_exit` 定 PASS/REFUTED/UNAVAILABLE | 0 / 2（裁决结果在 JSON 里，不编码进退出码） |
+| `state.py` | 账本查看/校验（`<工作区>/审稿结果/review-loop-state.json`） | 0 / 1（轮次不递增）/ 2 |
+| `engine.py` | 循环控制：`init` / `round` / `record` / `verify` / `reverify` / `status` / `finalize`；未修的 BLOCK/MAJOR 与证据不可用项跨轮结转，未收敛时 `finalize` 拒绝 | 0 / 1 / 2；`verify` 另有 3 |
+| `freeze_stamp.py` | 生成表格/引文的 `frozen-source` 溯源戳（sha256） | 0 / 2 |
+| `consistency.py` / `schema.py` / `common.py` | 库模块：跨位置一致性判据、findings 校验器、共用工具（无 CLI） | — |
 
 ## 4. 阈值与脚本的单一来源
 
@@ -146,27 +160,33 @@ values/thresholds.json
    └─► scripts/review_loop/*（gates/adjudicate）
 ```
 
-论文/图表/数字门禁的实际判定由 `scripts/` 下的 Python 脚本执行，不依赖模型"自我感觉"。`validate-package.mjs` 会检查 presets 与 README 引用的每个 `check_*.py` 真实存在，防止文档漂移。
+论文/图表/数字门禁的实际判定由 `scripts/` 下的 Python 脚本执行，不依赖模型"自我感觉"。`validate-package.mjs` 会检查 `SKILL.md`、presets、模板与模型库里每个 `$SKILL_ROOT/<path>` 文件引用都能在同步后的技能树里解析（Python 侧 `test_skill_tree_contract.py` 另含目录引用、占位前缀与 import 闭包的更严格校验），防止文档漂移。
+
+加载顺序（`common.load_thresholds`）：`--thresholds` → `$ULTRAMATH_THRESHOLDS` → 技能根下 `values/thresholds.json` → 内置默认，取**第一个能解析的**并深合并到内置默认。文件存在却解析不了、或显式指定的路径不存在时，写 stderr `[WARN]`，并随 `print_json` 在输出 JSON 里附 `threshold_warnings`——下游看到它应当修好文件重跑，而不是直接采用这一次按别的阈值算出来的判定。
 
 ## 5. 边界
 
 - 不改 DSH 核心源码；只通过 bundle patch 行与 skill 用户根接入。
 - 插件 node 半侧无浏览器 UI、不联网；LLM 调用由 DSH 宿主负责。
 - 图标/描述/详情是**包元数据**：`locale/*.json` 由 app-boot 读取，`meta.detail` 由详情页模块读取；`dsh.plugin.json` 仅供 hub 目录收录，不参与运行时显示。
+- `benchmarks/`、`docs/`、`scripts/tests/`、`scripts/bench_apmcm.py` 等是开发与评测资产，**不进技能树**；运行期指南只能以 `$SKILL_ROOT/` 引用 `SKILL.md`、`模型库/`、`templates/`、`values/`、`scripts/check_*.py`、`scripts/review_loop/`。
 
 ## 6. 关键文件
 
 | 文件 | 职责 |
 | --- | --- |
-| `lib/index.js` | 插件入口；Config；技能同步（staging/audit/lock/swap）；可选提示。 |
+| `lib/index.js` | 插件入口；Config；技能同步（staging/audit/lock/swap）；`REQUIRED_SKILL_FILES` 审计清单；可选提示。 |
 | `lib/index.d.ts` | 类型声明。 |
-| `presets/<id>/preset.yml` | 预设 id / 展示名 / 描述 / 排序。 |
+| `presets/<id>/preset.yml` | 预设 id / 展示名 / 描述 / 排序 / 版本（与包版本一致）。 |
 | `presets/<id>/agent.cordis.yml` | 角色指令与插件组合。 |
 | `presets/_common/agent.cordis.yml` | 5 个预设共享的插件行。 |
+| `scripts/review_loop/` | 确定性门禁与评审闭环（见 §3 的表）。 |
+| `scripts/check_*.py` | 编译日志 / 图表 / AI 味三个只读检查器，被 `verify_all`、`gates` 以子进程调用。 |
 | `scripts/build-cordis-patch.mjs` | 生成 `cordis.patch.yml`。 |
 | `scripts/check-host-contract.mjs` | 用宿主插件树校验声明行。 |
-| `scripts/validate-package.mjs` | 包结构、技能覆盖、脚本引用、pack 门槛。 |
+| `scripts/validate-package.mjs` | 包结构、版本载体、技能覆盖、`$SKILL_ROOT` 引用、pack 门槛。 |
 | `scripts/test-lib.mjs` | JS 单测（node:test，可直跑）。 |
+| `scripts/tests/test_skill_tree_contract.py` | 审计清单 ↔ import 图 ↔ `$SKILL_ROOT` 引用的契约测试。 |
 | `values/thresholds.json` | 所有门禁阈值。 |
 | `locale/en.json`、`locale/zh.json` | Plugin Manager 标题/描述/详情路径。 |
 | `icon.svg` | Plugin Manager 图标。 |

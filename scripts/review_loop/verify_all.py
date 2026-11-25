@@ -6,18 +6,20 @@
 v0.7.0 修复要点:
 - 检查脚本路径由 ``Path(__file__)`` 推导到随包 ``scripts/``（不再拼用户项目
   的 ``--root/scripts``，那永远找不到；``--scripts-dir`` 可覆盖）；
-- 子进程以 bytes 捕获后按 UTF-8/本地编码/GBK 解码（Windows 控制台是 cp936）；
+- 子进程以 bytes 捕获后按 UTF-8/GB18030/GBK/本地编码解码（Windows 控制台是 cp936）；
 - 所有 check 默认参与阻断，``--soft`` 列表可降级为 WARN；
 - **必备产物缺失（该跑的检查项因产物不存在而 N/A）记为 missing 并阻断**：
-  ``format``/``ai_taste``/``numbers`` 要 ``论文/论文.tex``，``code`` 要 ``求解/``，
-  ``figures`` 要 ``求解/`` 下的 PNG。只有 ``compile`` 允许 N/A（无 TeX 环境是
-  合法事实），其余项要用 ``--allow-missing format,numbers`` 显式豁免；否则
-  「整个 论文/ 目录不存在」会被判成"全过"，那是门禁最危险的一种假绿；
+  ``format``/``placeholder``/``ai_taste``/``numbers``/``consistency`` 要 ``论文/论文.tex``，
+  ``code`` 要 ``求解/``，``figures`` 要 ``求解/`` 下的 PNG。只有 ``compile`` 允许 N/A
+  （无 TeX 环境是合法事实），其余项要用 ``--allow-missing format,numbers`` 显式豁免；
+  否则「整个 论文/ 目录不存在」会被判成"全过"，那是门禁最危险的一种假绿；
 - 但"该有结果却没有"（检查脚本缺失/崩溃/输出不可解析）记为 ERROR，必须算失败；
-  SKIP（产物在、缺依赖没验证成）计入 unverified，不算通过。
+  SKIP（产物在、缺依赖或规则不适用而没验证成）计入 unverified，不算通过。
+- 论文侧各检查共用 ``common.collect_tex_files`` 的同一份文件集与同一套剥注释规则：
+  只看从 ``论文.tex`` 沿 ``\\input`` 真正参与编译的章节，目录里的旧稿/备份稿不算论文。
 
 退出码: 0 全部通过 / 1 存在阻断失败或必备产物缺失 / 2 输入或环境错误 /
-3 缺依赖导致未验证（必须人工复核，不得并入 0）。
+3 有检查项未能验证（缺依赖、规则不适用；必须人工复核，不得并入 0）。
 """
 
 from __future__ import annotations
@@ -41,20 +43,21 @@ from review_loop.common import (  # noqa: E402
     EXIT_INPUT,
     EXIT_OK,
     EXIT_SKIP,
+    collect_tex_files,
     decode_output,
     get_threshold,
     load_thresholds,
     print_json,
     read_text,
     setup_stdio,
+    strip_tex_code_blocks,
+    strip_tex_comments,
+    strip_tex_non_content,
     threshold_source,
 )
 from review_loop.consistency import check_consistency  # noqa: E402
 
 setup_stdio()
-
-# 编译错误兜底判定（仅在 check_latex_log.py 不可用时使用;正常走脚本）
-_COMPILE_ERROR_PATTERN = re.compile(r"(?m)^!\s|Emergency stop|Fatal error")
 
 # 交由子脚本解析的检查器（随包于 scripts/）
 _CHECKER_SCRIPTS = ("check_figures.py", "check_ai_taste.py", "check_latex_log.py")
@@ -108,6 +111,11 @@ def default_scripts_dir() -> Path:
 _WORKSPACE_MARKERS = ("求解", "论文")
 
 
+def _is_workspace(path: Path) -> bool:
+    """目录存在且含 ``求解/`` 或 ``论文/`` 之一。"""
+    return path.is_dir() and any((path / marker).is_dir() for marker in _WORKSPACE_MARKERS)
+
+
 def resolve_workspace(root: Path, problem: str) -> Path:
     """定位赛题工作区。
 
@@ -116,16 +124,21 @@ def resolve_workspace(root: Path, problem: str) -> Path:
     * ``root/<problem>/求解/`` —— 一个根目录下放多道题(基准夹具、历年合集);
     * ``root/求解/`` —— 直接在某道题的项目目录里跑(SKILL.md 的
       ``PROJECT_ROOT/求解/``),此时 ``problem`` 只用于报告标注。
+
+    判定顺序:带工作区标记(``求解/`` 或 ``论文/``)的目录优先。旧版只看
+    ``root/<problem>`` 这个同名目录存不存在——``PROJECT_ROOT/2026A/`` 里只放了赛题
+    PDF、产物写在 ``PROJECT_ROOT/求解/`` 时会钻进 ``2026A/``,八项全报"缺产物"。
+    两处都没有标记时,题号目录若存在仍返回它,让后续检查逐项报"缺产物",
+    而不是报"工作区不存在"(刚建好的空题号目录正是这种情况)。
     """
+    root = root.resolve()
     direct = (root / problem).resolve()
+    if _is_workspace(direct):
+        return direct  # 两层都是工作区时取更具体的题号目录
+    if _is_workspace(root):
+        return root
     if direct.is_dir():
         return direct
-
-    root = root.resolve()
-    has_marker = any((root / marker).is_dir() for marker in _WORKSPACE_MARKERS)
-    if has_marker:
-        return root
-
     raise ValueError(
         f"工作区不存在: {direct};"
         f" 也没有把 {root} 当作项目目录(缺 {'/'.join(_WORKSPACE_MARKERS)} 子目录)"
@@ -304,8 +317,6 @@ def _code_detail(syntax_issues: list[str], empty_dirs: list[str]) -> str:
     return "; ".join(parts) if parts else "全部脚本可编译,结果/图片非空"
 
 
-_TEX_COMMENT_RE = re.compile(r"(?<!\\)%.*$", re.M)
-_TEX_INPUT_RE = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
 _FORBIDDEN_COMMANDS = (
     ("\\tableofcontents", r"\\tableofcontents\b", "B8"),
     ("\\newpage", r"\\newpage\b", ""),
@@ -314,34 +325,71 @@ _FORBIDDEN_COMMANDS = (
 _LABEL_RE = re.compile(r"\\label\s*\{([^{}]+)\}")
 _REF_RE = re.compile(r"\\(?:cref|Cref|ref|eqref)\s*\{([^{}]+)\}")
 
+# 摘要锚点（B1）：依次认 abstract/summary 环境 → 「摘要 / Abstract / Summary」标题
+# （\section*{Summary}、{\large\bfseries Summary}、\begin{center}{\large\bfseries 摘\quad 要}）。
+# 只认 abstract 环境时，用自定义版式（APMCM 英文赛论文常见）的论文会被静默放行。
+_ABSTRACT_ENV_RE = re.compile(r"\\begin\{(abstract|summary)\}(.*?)\\end\{\1\}", re.S | re.I)
+_ABSTRACT_TITLE_RE = (
+    r"(?:摘\s*(?:\\qquad\s*|\\quad\s*)?要|[Aa][Bb][Ss][Tt][Rr][Aa][Cc][Tt]|SUMMARY|Summary|summary)"
+)
+_ABSTRACT_HEADING_RE = re.compile(
+    r"\\(?:sub)*section\*?\s*\{[^{}]*" + _ABSTRACT_TITLE_RE + r"[^{}]*\}"
+    r"|\\bfseries\s*(?:\\[a-zA-Z]+\s*)*(?:\\quad\s*|\\qquad\s*)?\{?\s*" + _ABSTRACT_TITLE_RE
+)
+# 标题后紧跟的 "}"/\end{center} 不属于摘要正文，先跳过
+_ABSTRACT_TAIL_RE = re.compile(r"^\s*\}?[^\\\n]{0,4}\n?\s*(?:\\end\{center\})?\s*")
+_ABSTRACT_STOP_RE = re.compile(
+    r"\\(?:sub)*section\*?\s*\{|\\appendix\b|\\newpage\b|\\clearpage\b|\\begin\{(?:keywords?|IEEEkeywords)\}"
+    r"|\\textbf\{\s*(?:关键词|关键字|Key\s*words?|Keywords?)"
+    r"|(?<![\w\u4e00-\u9fff])(?:关键词|关键字|Key\s*words?|Keywords?)\s*[：:]",
+    re.I,
+)
+_TEX_INPUT_INLINE_RE = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
+# 去掉命令名及其参数后剩下的"内容数字"才算摘要里的数值：
+# \input{0.摘要.tex} 的文件名编号、\vspace{1em}、12pt 之类都不是结果数字。
+_TEX_COMMAND_RE = re.compile(r"\\[a-zA-Z@]+\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?")
 
-def strip_tex_comments(text: str) -> str:
-    """去掉 LaTeX 注释（保留 \\% 转义），避免注释里的字面量被判违规。"""
-    return _TEX_COMMENT_RE.sub("", text)
+
+def _inline_inputs(body: str, texts: dict[Path, str], base: Path) -> str:
+    """把 ``\\input{X}`` 原地替换成 X 的正文（只展开一层；不在文件集里则替换为空串）。"""
+    resolved_texts = texts
+
+    def expand(match: "re.Match[str]") -> str:
+        raw = match.group(1).strip()
+        target = (base / (raw if raw.lower().endswith(".tex") else raw + ".tex")).resolve()
+        for path, text in resolved_texts.items():
+            if path == target:
+                return text
+        return ""
+
+    return _TEX_INPUT_INLINE_RE.sub(expand, body)
 
 
-def collect_tex_files(paper_dir: Path) -> list[Path]:
-    """从 论文.tex 出发，按 \\input/\\include 递归收集实际参与编译的 .tex。"""
-    main = paper_dir / "论文.tex"
-    seen: set[Path] = set()
-    order: list[Path] = []
+def _abstract_body(main_text: str, texts: dict[Path, str], main: Path) -> str | None:
+    """返回摘要正文（已展开其中的 ``\\input``）；完全找不到摘要锚点时返回 None。"""
+    match = _ABSTRACT_ENV_RE.search(main_text)
+    if match:
+        # 分章模板把摘要写在 0.摘要.tex：不展开的话"摘要含数值"只会看到文件名里的数字
+        return _inline_inputs(match.group(2), texts, main.parent)
 
-    def visit(path: Path) -> None:
-        resolved = path.resolve()
-        if resolved in seen or not resolved.is_file():
-            return
-        seen.add(resolved)
-        order.append(resolved)
-        text = strip_tex_comments(read_text(resolved))
-        for raw in _TEX_INPUT_RE.findall(text):
-            name = raw.strip()
-            # 注意不能用 Path.with_suffix：中文文件名里的点会被当成扩展名分隔符
-            # （"5.1.问题1建模" 的 suffix 是 ".问题1建模"），只能按字符串补后缀。
-            target = resolved.parent / (name if name.lower().endswith(".tex") else name + ".tex")
-            visit(target)
+    # 自定义版式：按标题定位，截到下一个 \section / 关键词行 / 分页为止
+    for path, text in texts.items():
+        heading = _ABSTRACT_HEADING_RE.search(text)
+        if not heading:
+            continue
+        rest = text[heading.end():]
+        tail = _ABSTRACT_TAIL_RE.match(rest)
+        if tail:
+            rest = rest[tail.end():]
+        body = _inline_inputs(rest, texts, path.parent)
+        stop = _ABSTRACT_STOP_RE.search(body)
+        return body[: stop.start()] if stop else body[:6000]
+    return None
 
-    visit(main)
-    return order
+
+def _content_numbers(text: str) -> int:
+    """统计文本里"内容数字"的个数（先剥掉 LaTeX 命令及其参数）。"""
+    return len(re.findall(r"\d", _TEX_COMMAND_RE.sub("", strip_tex_code_blocks(text))))
 
 
 def check_format(paper_dir: Path) -> dict[str, Any]:
@@ -363,9 +411,10 @@ def check_format(paper_dir: Path) -> dict[str, Any]:
     if "核心公式汇总" not in combined:
         issues.append("缺核心公式汇总节 (B9)")
 
-    main_text = texts.get(main, "")
-    abstract = re.search(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", main_text, re.S)
-    if abstract and not re.search(r"[0-9]", abstract.group(1)):
+    abstract = _abstract_body(texts.get(main, ""), texts, main)
+    if abstract is None:
+        issues.append("未找到摘要（abstract/summary 环境或 摘要/Abstract/Summary 标题）(B1)")
+    elif _content_numbers(abstract) == 0:
         issues.append("摘要无数值 (B1)")
 
     labels: Counter[str] = Counter()
@@ -446,7 +495,7 @@ def check_figures(
     payload = result["payload"]
     if result["exit_code"] == 3:
         reason = payload.get("reason") or "缺少 Pillow/numpy"
-        return {"id": "figures", "status": "SKIP", "detail": f"跳过(缺依赖): {reason}"}
+        return {"id": "figures", "status": "SKIP", "detail": f"跳过(未能验证): {reason}"}
     if result["exit_code"] == 2:
         return {"id": "figures", "status": "ERROR", "detail": f"检查器输入错误: {payload.get('reason') or _tail(result['output'])}"}
     average = payload.get("avg_score")
@@ -467,16 +516,23 @@ def check_ai_taste(
     paper_dir: Path,
     thresholds: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """复用随包 check_ai_taste.py 的 JSON 输出判定 AI 味质量分。"""
+    """复用随包 check_ai_taste.py 的 JSON 输出判定 AI 味质量分。
+
+    传入的是沿 ``\\input`` 实际参与编译的全部 .tex（与 format/numbers/consistency 同一份文件集），
+    分章论文不再只查主文件。非中文论文 / 正文过短时检查器退出码 3 → SKIP（不算通过）。
+    """
     tex_path = paper_dir / "论文.tex"
     if not tex_path.is_file():
         return {"id": "ai_taste", "status": "N/A", "detail": "无 论文.tex"}
-    result = _run_checker(scripts_dir, "check_ai_taste.py", [str(tex_path), "--json"])
+    tex_files = collect_tex_files(paper_dir)
+    result = _run_checker(
+        scripts_dir, "check_ai_taste.py", [*[str(path) for path in tex_files], "--json"]
+    )
     if result["state"] != "ok":
         return {"id": "ai_taste", "status": "ERROR", "detail": result["reason"]}
     payload = result["payload"]
     if result["exit_code"] == 3:
-        return {"id": "ai_taste", "status": "SKIP", "detail": f"跳过(缺依赖): {payload.get('reason') or '未知'}"}
+        return {"id": "ai_taste", "status": "SKIP", "detail": f"跳过(未能验证): {payload.get('reason') or '未知'}"}
     if result["exit_code"] == 2:
         return {"id": "ai_taste", "status": "ERROR", "detail": f"检查器输入错误: {payload.get('reason') or _tail(result['output'])}"}
     quality = payload.get("avg_quality")
@@ -494,12 +550,41 @@ def check_ai_taste(
 
 # ── 数字一致性（冻结数字.json ↔ 论文） ──────────────────────
 _NUMBER_RE = re.compile(r"^[-+]?\d+(?:\.\d+)?$")
-_PAPER_NUMBER_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
 _VALUE_KEYS = ("值", "value", "数值", "结果")
+# 冻结文件里常见的"非结果数字"键（精度、序号、行号、轮次等）：论文里不必出现
+_META_KEYS = frozenset(
+    {
+        "digits", "decimals", "precision", "sig", "sig_figs", "significant", "round", "rounding",
+        "id", "index", "idx", "no", "num", "order", "rank", "version", "rev", "iteration", "seed",
+        "行号", "序号", "编号", "精度", "小数位", "小数位数", "有效数字", "有效位", "轮次", "版本", "随机种子",
+    }
+)
+# 论文数字的三种写法：LaTeX 科学计数法（1.23\times 10^{5}）、e 记法（1.23e5）、普通字面量
+_PAPER_SCI_TEX_RE = re.compile(
+    r"(?<![\w.])([-+]?\d+(?:\.\d+)?)\s*(?:\\times|\\cdot|\*)\s*10\s*\^\s*\{?\s*([-+]?\d+)\s*\}?"
+)
+_PAPER_SCI_E_RE = re.compile(r"(?<![\w.])([-+]?\d+(?:\.\d+)?)[eE]([-+]?\d+)(?![\w.])")
+_PAPER_PLAIN_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
+_PAPER_PERCENT_RE = re.compile(r"[-+]?\d+(?:\.\d+)?\s*(?:\\%|[%％])")
 
 
-def _collect_frozen_numbers(node: Any, out: list[float]) -> None:
-    """递归提取冻结数字:识别 值/value/数值/结果 键,其余按结构下钻。"""
+def _decimals_of(literal: str) -> int:
+    """数字字面量的小数位数（决定比较精度：论文印几位就按几位比）。"""
+    return len(literal.split(".")[1]) if "." in literal else 0
+
+
+def _norm_thousands(text: str) -> str:
+    """归一化千分位：``134\\,827.6`` → ``134827.6``、``134,827.6`` → ``134827.6``。
+
+    否则 ``134\\,827.6`` 会被切成 ``134`` 与 ``827.6`` 两个字面量，
+    只以千分位形式出现的冻结值会被误报"论文缺失"。
+    """
+    text = text.replace("\\,", "").replace("{,}", "")
+    return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+
+
+def _collect_frozen_numbers(node: Any, out: list[float], key: str | None = None) -> None:
+    """递归提取冻结数字:识别 值/value/数值/结果 键,其余按结构下钻（跳过精度/序号类元数据键）。"""
     if isinstance(node, bool):
         return
     if isinstance(node, (int, float)):
@@ -511,30 +596,91 @@ def _collect_frozen_numbers(node: Any, out: list[float]) -> None:
             out.append(float(text))
         return
     if isinstance(node, dict):
-        for key in _VALUE_KEYS:
-            if key in node:
-                _collect_frozen_numbers(node[key], out)
+        for value_key in _VALUE_KEYS:
+            if value_key in node:
+                _collect_frozen_numbers(node[value_key], out, value_key)
                 return
-        for value in node.values():
-            _collect_frozen_numbers(value, out)
+        for child_key, value in node.items():
+            if str(child_key).strip().lower() in _META_KEYS:
+                continue
+            _collect_frozen_numbers(value, out, str(child_key))
         return
     if isinstance(node, list):
         for item in node:
-            _collect_frozen_numbers(item, out)
+            _collect_frozen_numbers(item, out, key)
 
 
-def _paper_numbers(text: str) -> list[str]:
-    """提取论文中的数字字面量（先剥掉 LaTeX 行注释）。"""
-    without_comments = re.sub(r"(?<!\\)%.*", "", text)
-    return _PAPER_NUMBER_RE.findall(without_comments)
+def _paper_numbers(text: str) -> list[tuple[float, int, bool]]:
+    """提取论文中的数字，返回 ``(数值, 小数位数, 是否百分数)`` 列表。
 
+    先剥掉 LaTeX 行注释、代码块与 label/ref/cite/文件名等非正文命令：
+    附录代码里的 ``seed=42``、图片名里的 ``v2`` 不是"论文数字"。
+    科学计数法（``1.23\\times 10^{5}``、``1.23e5``）折算成普通数值参与比较，
+    小数位取尾数的位数；按"长写法优先"分阶段识别，已识别的片段从文本中抹掉。
+    """
+    body = _norm_thousands(strip_tex_non_content(re.sub(r"(?<!\\)%.*", "", text)))
+    found: list[tuple[float, int, bool]] = []
 
-def _number_matches(value: float, paper_numbers: list[str]) -> bool:
-    """冻结值是否在论文中出现（按论文数字的小数位四舍五入比较）。"""
-    for literal in paper_numbers:
-        decimals = len(literal.split(".")[1]) if "." in literal else 0
+    def to_value(mantissa: str, exponent: str | None) -> float | None:
         try:
-            if abs(round(value, decimals) - float(literal)) < 1e-9:
+            value = float(mantissa)
+            if exponent is not None:
+                value *= 10.0 ** int(exponent)
+        except (ValueError, OverflowError):
+            return None
+        if value != value or value in (float("inf"), float("-inf")):
+            return None
+        return value
+
+    def blank(source: str, matches: list[re.Match[str]]) -> str:
+        chars = list(source)
+        for match in matches:
+            for index in range(*match.span()):
+                chars[index] = " "
+        return "".join(chars)
+
+    sci_tex = list(_PAPER_SCI_TEX_RE.finditer(body))
+    for match in sci_tex:
+        value = to_value(match.group(1), match.group(2))
+        if value is not None:
+            found.append((value, _decimals_of(match.group(1)), False))
+    stage = blank(body, sci_tex)
+
+    sci_e = list(_PAPER_SCI_E_RE.finditer(stage))
+    for match in sci_e:
+        value = to_value(match.group(1), match.group(2))
+        if value is not None:
+            found.append((value, _decimals_of(match.group(1)), False))
+    stage = blank(stage, sci_e)
+
+    percents = list(_PAPER_PERCENT_RE.finditer(stage))
+    for match in percents:
+        numeral = re.search(r"[-+]?\d+(?:\.\d+)?", match.group(0))
+        if numeral is None:
+            continue
+        value = to_value(numeral.group(0), None)
+        if value is not None:
+            found.append((value, _decimals_of(numeral.group(0)), True))
+    stage = blank(stage, percents)
+
+    for match in _PAPER_PLAIN_RE.finditer(stage):
+        value = to_value(match.group(0), None)
+        if value is not None:
+            found.append((value, _decimals_of(match.group(0)), False))
+    return found
+
+
+def _number_matches(value: float, paper_numbers: list[tuple[float, int, bool]]) -> bool:
+    """冻结值是否在论文中出现（按论文数字的小数位四舍五入比较）。
+
+    另接受"冻结存分数、论文印百分数"的写法：冻结 0.8575 对应论文 ``85.75\\%``
+    （仅当论文字面量带 % 号，避免 0.5 被任意一个 50 冒充）。
+    """
+    for literal, decimals, is_percent in paper_numbers:
+        try:
+            if abs(round(value, decimals) - round(literal, decimals)) < 1e-9:
+                return True
+            if is_percent and abs(value) < 1.0 and abs(round(value * 100, decimals) - round(literal, decimals)) < 1e-9:
                 return True
         except (ValueError, OverflowError):
             continue
@@ -706,11 +852,12 @@ def _build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "检查项: " + ", ".join(_CHECK_IDS) + "\n"
-            "默认所有检查项都参与阻断；--soft 列出的检查项失败只记 WARN。\n"
-            "N/A（前置产物缺失）计入 skipped，不影响通过；\n"
-            "SKIP（产物在但缺依赖，没真正验证）计入 skipped/unverified，不算通过。\n"
+            "默认所有检查项都参与阻断；--soft 列出的检查项失败只记 WARN，其 SKIP/N/A 也不再阻断。\n"
+            "N/A（前置产物缺失）计入 skipped；除 compile 外的必备产物缺失记 missing 并阻断，"
+            "可用 --allow-missing 显式豁免。\n"
+            "SKIP（产物在但缺依赖或规则不适用，没真正验证）计入 skipped/unverified，不算通过。\n"
             "检查脚本缺失/崩溃/输出不可解析记 ERROR，算失败。\n"
-            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（缺依赖导致未验证）。"
+            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 有检查项未能验证（缺依赖、规则不适用）。"
         ),
     )
     parser.add_argument("problem", help="赛题工作区,如 2026A")
@@ -732,12 +879,25 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="CHECK",
-        help="显式豁免必备产物缺失(可重复或逗号分隔),例如无 TeX 环境豁免 format: "
+        help="显式豁免必备产物缺失(可重复或逗号分隔),例如无 TeX 环境豁免 compile: "
         + ", ".join(_CHECK_IDS),
     )
     parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
     parser.add_argument("--json", action="store_true", help="输出 JSON(默认行为,保留此开关兼容调用方)")
     return parser
+
+
+def exit_code_for(report: dict[str, Any]) -> int:
+    """把 verify_all 报告映射为退出码（engine verify 等调用方复用同一口径）。
+
+    0 通过 / 3 有检查项未能验证（无失败、无缺失，但存在 unverified）/ 1 其余不通过。
+    """
+    if report.get("all_pass"):
+        return EXIT_OK
+    if not report.get("failed") and not report.get("missing") and report.get("unverified"):
+        # 产物在、依赖缺：没真正验证过，按"跳过"退出，绝不冒充通过
+        return EXIT_SKIP
+    return EXIT_FAIL
 
 
 def main() -> None:
@@ -758,12 +918,7 @@ def main() -> None:
         print_json({"error": str(error), "all_pass": False})
         sys.exit(EXIT_INPUT)
     print_json(report)
-    if report["all_pass"]:
-        sys.exit(EXIT_OK)
-    if not report["failed"] and not report.get("missing") and report.get("unverified"):
-        # 产物在、依赖缺：没真正验证过，按"跳过"退出，绝不冒充通过
-        sys.exit(EXIT_SKIP)
-    sys.exit(EXIT_FAIL)
+    sys.exit(exit_code_for(report))
 
 
 if __name__ == "__main__":

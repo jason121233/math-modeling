@@ -3,7 +3,8 @@
 职责:
 1. 加载随包 ``findings_schema.json``（缓存），供 adjudicate/engine 真正校验；
 2. ``coerce_finding()`` 把 LLM 常见写法归一化：``evidence_command`` ↔ ``evidence``、
-   ``location`` ↔ ``file`` + ``line``、缺省 fixer 按 category 推导；
+   ``location`` ↔ ``file`` + ``line``、缺省 fixer 按 category 推导、``evidence_expect_exit``
+   归一化为 0/1；
 3. ``validate_finding()`` 返回可读错误列表（中文、带字段名），空列表 = 合法。
 
 支持的 JSON Schema 子集够用即可: type（含字符串数组）、required、enum、
@@ -177,7 +178,24 @@ def coerce_finding(raw: Any) -> dict[str, Any]:
         if isinstance(category, str) and category in CATEGORY_FIXER:
             data["fixer"] = CATEGORY_FIXER[category]
 
+    data["evidence_expect_exit"] = coerce_expect_exit(data.get("evidence_expect_exit"))
     return data
+
+
+def coerce_expect_exit(value: Any) -> Any:
+    """把 ``evidence_expect_exit`` 归一化为 0/1。
+
+    缺省、null、空串、False → 0；1/1.0/True/"1" → 1；其余原样返回，留给 schema 报枚举错误。
+    """
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value in (0, 1):
+        return int(value)
+    if isinstance(value, str) and value.strip() in {"0", "1"}:
+        return int(value.strip())
+    return value
 
 
 def validate_finding(raw: Any, schema: dict[str, Any] | None = None) -> list[str]:

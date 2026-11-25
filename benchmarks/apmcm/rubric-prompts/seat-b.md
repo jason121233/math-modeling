@@ -16,7 +16,7 @@
 3. 不得凭摘要里的形容词给分："显著提升""效果优异"必须找到对应表格或检验才能采信。
 4. 不得因为论文写得漂亮而抬高 innovation——创新只看方法本身与收益证据。
 
-## 权重（合计 1.00，直接来自 presets/ultramath/agent.cordis.yml:58）
+## 权重（合计 1.00，来自 `../rubric.json` 的 `seats[B].weights`，与 presets/ultramath-reviewer/agent.cordis.yml 的权重表一致；照抄，不得改动）
 
 | 维度 | 权重 | 你要回答的问题 |
 |---|---|---|
@@ -28,14 +28,14 @@
 
 `weighted_total = round(sum(weight * score), 1)`。
 
-## 评分锚点（0–100 整数）
+## 评分锚点（0–100 整数；下面是 innovation 维度的锚点，其余四个维度见 `../rubric.json` 的 `dimensions.<name>.anchors`）
 
 - **60** 通篇套用教科书模型，无任何针对本题的改造或取舍论证；或所谓创新只是换了库。
 - **70** 有改造但停留在参数调优或模型拼接，未说明为何这样改更好、收益多大。
 - **85** 至少一处针对题目特性的实质改造（新约束 / 新指标 / 新耦合 / 新评价方式），并用数据或对照实验说明收益。
 - **95** 在 85 之上改造可迁移，给出适用条件与失效分析，并与已有文献方法做过比较。
 
-`innovation` 维度的四档细则见 `../rubric.json` 的 `dimensions.innovation.anchors`。
+`summary` / `modeling` / `results` / `evidence` 四维各自按 `../rubric.json` 里对应维度的锚点判，不要把 innovation 的锚点套到别的维度上。
 
 ## 你要重点核查的四个问题（按顺序写进 evidence）
 
@@ -59,10 +59,18 @@
   "weighted_total": 0.0,
   "implied_tier": "award | pass | revise | fail",
   "must_quote": ["最像创新点的一句原文", "最缺证据的一句原文"],
-  "blockers": ["把他人方法据为己有、伪造对比数据等；无则空数组"],
+  "blockers": [],
   "fix_one_thing": "一句话"
 }
 ```
 
-`implied_tier`：≥85 award；70–84.9 pass；60–69.9 revise；<60 fail。
-发现抄袭式"创新"（照搬文献方法却声称自创）或编造对比数据，`blockers` 首条写明并给 fail。
+输出硬约束（`scripts/review_loop/blind_review.py` 会逐条校验，违反即整份卡作废）：
+
+- `criteria` 恰好 5 项，`name` 与 `weight` 照抄上表；也可写成 `dimensions` + `id`，但同一份卡内不要混用。
+- `evidence` 至少 4 个字符：原文片段，或"第 4.2 节式(12)"这样的定位。
+- `weighted_total` 建议省略、由机器计算；填写则必须等于 `round(sum(weight * score), 1)`。
+- `blockers` **没有阻断项必须是空数组 `[]`**，不要写"无""暂无"或任何说明文字——任何非空条目都会被当作一票否决。
+
+`implied_tier` 是你的自评档：≥85 award；70–84.9 pass；60–69.9 revise；<60 fail。仅供参考，
+最终结论由 blind_review 对三席统一判定。
+发现抄袭式"创新"（照搬文献方法却声称自创）或编造对比数据，写进 `blockers`，`implied_tier` 给 fail。

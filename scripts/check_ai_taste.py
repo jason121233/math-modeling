@@ -5,6 +5,7 @@
 
     python scripts/check_ai_taste.py 论文/论文.tex
     python scripts/check_ai_taste.py --dir 论文/
+    python scripts/check_ai_taste.py 论文/论文.tex 论文/1.摘要.tex 论文/2.问题重述.tex   # 多文件
     python scripts/check_ai_taste.py 论文/论文.tex --threshold 80 --json
 
 v0.7.0 修复:
@@ -14,7 +15,16 @@ v0.7.0 修复:
   默认从 values/thresholds.json 的 ``aiTaste.minAvgScore`` 读取（缺省 80）；
 - 文件不存在/空文件 → 退出码 2 并说明；新增 ``--json`` 机器可读输出。
 
-退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（本脚本不需要第三方依赖）。
+v0.7.4 修复:
+- **只适用于中文论文**：本脚本的词表与句式规则全是中文的。中文正文（CJK 字符）不足
+  200 字时不再"提取不到中文 → 全 0 → 空洞 PASS 100"，而是退出码 3：
+  拉丁词 ≥200 判为"非中文论文（如 APMCM 英文论文），规则不适用"，否则判为"正文过短，
+  无足够文本评估"。``verify_all`` 把它记为 SKIP/unverified（不算通过，需人工复核，
+  可用 ``--soft ai_taste`` 显式降级）；
+- 支持一次传多个 .tex 文件（``verify_all`` 传入的是沿 ``\\input`` 实际参与编译的全部文件，
+  分章论文不再只查主文件）；多文件按各文件中文字数加权求平均，短文件不再稀释总分。
+
+退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（非中文论文或正文过短，规则不适用——跳过不是通过）。
 """
 
 from __future__ import annotations
@@ -33,6 +43,7 @@ from review_loop.common import (  # noqa: E402
     EXIT_FAIL,
     EXIT_INPUT,
     EXIT_OK,
+    EXIT_SKIP,
     get_threshold,
     load_thresholds,
     print_json,
@@ -97,6 +108,38 @@ _COMMENT_RE = re.compile(r"(?<!\\)%.*$", re.M)
 _COMMAND_WITH_ARGS_RE = re.compile(r"\\(?:[A-Za-z@]+|.)\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?")
 _BRACES_RE = re.compile(r"[{}]")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
+
+# 适用性判定：中文正文少于此字数即不做 AI 味判定（词表与句式规则都是中文的）
+CJK_MIN_CHARS = 200
+# 中文不足但拉丁词达到此数，判为非中文论文（英文竞赛论文），而不是"正文过短"
+LATIN_MIN_WORDS = 200
+
+
+def language_stats(texts: list[str]) -> dict:
+    """统计去注释后的中文字数与拉丁词数（LaTeX 命令名不计入拉丁词）。"""
+    cjk_chars = 0
+    latin_words = 0
+    for text in texts:
+        stripped = _COMMENT_RE.sub(" ", text)
+        cjk_chars += len(_CJK_RE.findall(stripped))
+        latin_words += len(_LATIN_WORD_RE.findall(_COMMAND_WITH_ARGS_RE.sub(" ", stripped)))
+    return {"cjk_chars": cjk_chars, "latin_words": latin_words}
+
+
+def applicability(stats: dict) -> str | None:
+    """返回不适用原因；适用返回 None。"""
+    if stats["cjk_chars"] >= CJK_MIN_CHARS:
+        return None
+    if stats["latin_words"] >= LATIN_MIN_WORDS:
+        return (
+            f"非中文论文（中文正文 {stats['cjk_chars']} 字 < {CJK_MIN_CHARS}，拉丁词 "
+            f"{stats['latin_words']} ≥ {LATIN_MIN_WORDS}），中文 AI 味规则不适用"
+        )
+    return (
+        f"正文过短（中文 {stats['cjk_chars']} 字 < {CJK_MIN_CHARS}，拉丁词 "
+        f"{stats['latin_words']} < {LATIN_MIN_WORDS}），无足够文本评估 AI 味"
+    )
 
 
 def extract_prose(text: str) -> str:
@@ -258,6 +301,7 @@ def analyze_file(filepath: str | Path) -> dict:
         "total_score": total_score,
         "quality_score": 100 - total_score,
         "total_issues": total_issues,
+        "cjk_chars": len(_CJK_RE.findall(prose)),  # 多文件按中文字数加权
         "checks": check_issues(checks),
         "grade": _grade_of(total_score),
     }
@@ -307,22 +351,23 @@ def _collect_targets(args: argparse.Namespace) -> tuple[list[Path], str | None]:
         if not files:
             return [], f"目录下没有 .tex 文件: {directory}"
         return files, None
-    if args.file:
-        return [Path(args.file)], None
+    if args.files:
+        return [Path(item) for item in args.files], None
     return [], "必须提供 .tex 文件或 --dir 目录"
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="去AI味检测工具（输出 AI 味指数与质量分）",
+        description="去AI味检测工具（中文论文；输出 AI 味指数与质量分）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "阈值: --threshold 为达标所需的最低质量分（质量分=100-AI味指数），\n"
             "默认读 values/thresholds.json 的 aiTaste.minAvgScore（缺省 80）。\n"
-            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（缺依赖）。"
+            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 /\n"
+            "3 跳过：非中文论文（如英文竞赛论文）或中文正文不足 200 字，中文 AI 味规则不适用——跳过不是通过。"
         ),
     )
-    parser.add_argument("file", nargs="?", help="单个 .tex 文件")
+    parser.add_argument("files", nargs="*", help="一个或多个 .tex 文件（多文件按中文字数加权）")
     parser.add_argument("--dir", help="目录下所有 .tex 文件（递归）")
     parser.add_argument("--threshold", type=float, default=None, help="达标质量分（默认读 thresholds.json）")
     parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
@@ -344,11 +389,15 @@ def main() -> None:
 
     # 文件不存在 / 空文件都属输入错误（旧版静默 exit 0）
     problems: list[str] = []
+    texts: dict[Path, str] = {}
     for path in files:
         if not path.is_file():
             problems.append(f"文件不存在: {path}")
-        elif not read_text(path).strip():
+            continue
+        content = read_text(path)
+        if not content.strip():
             problems.append(f"空文件: {path}")
+        texts[path] = content
     if problems:
         payload = {"status": "error", "reason": "; ".join(problems)}
         if args.json:
@@ -358,12 +407,26 @@ def main() -> None:
                 print(f"[FAIL] {problem}")
         sys.exit(EXIT_INPUT)
 
+    # 适用性：中文词表只对中文正文有意义。提取不到中文时旧版得到"全 0 → 质量分 100"的空洞 PASS。
+    stats = language_stats(list(texts.values()))
+    not_applicable = applicability(stats)
+    if not_applicable is not None:
+        payload = {"status": "skip", "reason": not_applicable, "files": len(files), **stats, "passed": False}
+        if args.json:
+            print_json(payload)
+        else:
+            print(f"[SKIP] {not_applicable}")
+            print("       跳过不等于通过：verify_all 记为 unverified，需人工复核（可用 --soft ai_taste 显式降级）")
+        sys.exit(EXIT_SKIP)
+
     threshold = args.threshold
     if threshold is None:
         threshold = float(get_threshold(load_thresholds(args.thresholds), "aiTaste", "minAvgScore", 80))
 
-    results = [analyze_file(path) for path in files]
-    avg_index = round(sum(item["total_score"] for item in results) / len(results), 1)
+    results = [analyze_file(path) for path in texts]
+    # 多文件按中文字数加权：分章论文里很短的章节文件不再与长章节等权
+    weights = [max(1, int(item["cjk_chars"])) for item in results]
+    avg_index = round(sum(item["total_score"] * weight for item, weight in zip(results, weights)) / sum(weights), 1)
     avg_quality = round(100 - avg_index, 1)
     passed = avg_quality >= threshold
 
@@ -376,6 +439,7 @@ def main() -> None:
                         "file": item["file"],
                         "index": item["total_score"],
                         "quality": item["quality_score"],
+                        "cjk_chars": item["cjk_chars"],
                         "grade": item["grade"],
                         "issues": item["checks"],
                     }
@@ -384,6 +448,7 @@ def main() -> None:
                 "avg_index": avg_index,
                 "avg_quality": avg_quality,
                 "threshold": threshold,
+                "language": stats,
                 "passed": passed,
             }
         )

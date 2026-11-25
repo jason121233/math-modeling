@@ -80,7 +80,7 @@ python scripts/fetch_apmcm_corpus.py --include-remote --only problem_source_pdf
 
 ## 评分基准
 
-`rubric.json` 的三席权重**与 `presets/ultramath/agent.cordis.yml`、`presets/ultramath-reviewer/agent.cordis.yml` 逐字一致**（基准要能代表插件实际在用的评审口径）：
+`rubric.json` 的三席权重**与 `presets/ultramath/agent.cordis.yml`、`presets/ultramath-reviewer/agent.cordis.yml` 逐字一致**（基准要能代表插件实际在用的评审口径）——由 `scripts/tests/test_blind_review.py` 对预设权重行、`rubric.json`、`blind_review.py` 的 `SEAT_WEIGHTS` 三处逐项断言，改一处不改另一处会直接测试失败：
 
 | 席位 | 用途 | 权重 |
 |---|---|---|
@@ -88,7 +88,14 @@ python scripts/fetch_apmcm_corpus.py --include-remote --only problem_source_pdf
 | B 创新与决策 | 有没有真东西 | 摘要 .15 / 建模 .20 / 结果 .15 / 创新 .30 / 证据 .20 |
 | C 正确性可复现 | 能不能验 | 正确性 .35 / 可复现 .25 / 摘要 .10 / 建模 .15 / 结果 .15 |
 
-判定规则（与 `values/thresholds.json` 对齐）：`award ≥85`、`floor 70`（任一席 <70 不通过）、`spread >20` 要带证据重评、**不取平均**决定档位。每个维度都有 60/70/85/95 四档锚点句，评审必须引原文证据。
+判定规则由 `scripts/review_loop/blind_review.py` 机器判定（阈值取 `values/thresholds.json`，`rubric.json` 的 `decision_rules` 同口径；评审只交评分卡，不得用平均分或多数票改写结论），依次是：
+
+1. 席位不齐 → `incomplete`（退出码 3，降级评审）；评分卡结构非法 → `invalid`（退出码 1）。
+2. **任一席 `blockers` 非空 → 不通过**（一票否决，加权分不能抵消）。
+3. **任一席加权总分 < 70（`floor`）→ 不通过**，不取平均。
+4. `award`（国一档）= 任一席加权总分 ≥ 85 **且该席没有任何单维 < 70**；其余为 `pass`。
+
+同一维度席间极差 > 20（`spreadRecheck`）记入 `recheck_dimensions`、须带证据重评；极差 < 5 记入 `near_identical`（疑似三席未独立盲评）。两者都只提示，**不改变判定**。每个维度都有 60/70/85/95 四档锚点句，评审必须引原文证据。
 
 `rubric-prompts/seat-{a,b,c}.md` 是给 LLM 评审的三份纯文本模板：材料清单、禁止事项（不许参考外部题解、不许脑补缺失数据）、权重表、四档锚点、必做核查（A 逐问对照 + 抽 3 个数字；B 改造点/对照公平/收益可测/代价；C 量纲 + 数字对账 + 代码四件 + 图表一致），以及只输出一个 JSON 代码块的输出契约。
 
@@ -125,8 +132,8 @@ python scripts/bench_apmcm.py --submission <求解目录|工作区> [--problem <
 | C1 交付完整性 | 25 | 对照题面 `required_deliverables` 逐项找章节，缺一项扣 `25/项数` |
 | C2 结构合规 | 20 | `templates/论文/` 九节（10）、无 `\tableofcontents`（2）、无 `\newpage`（2）、`\cref` 与 `\label` 对账（3）、摘要含数字（3） |
 | C3 数值一致性 | 20 | **复用** `verify_all` 的 `check_numbers`：正文数字 vs `冻结数字.json`，按缺失比例扣分 |
-| C4 可复现性 | 15 | 代码存在（4）、`seed=42` 类（4）、依赖清单（3）、运行说明（2）、结果与图片目录非空（2） |
-| C5 门禁串联 | 20 | `verify_all.py` 六项（8）+ `check_latex_log.py`（6）+ `check_figures.py`（6）；**缺依赖/无产物记 skipped 0 分，不记通过** |
+| C4 可复现性 | 15 | 代码存在（4）、固定种子（4：`seed=42` 关键字参数或 `seed(42)` / `default_rng(42)` / `manual_seed(42)` 等调用形式均可，写在行尾注释里的不算）、依赖清单（3）、运行说明（2）、结果与图片目录非空（2） |
+| C5 门禁串联 | 20 | `verify_all.py` 五项共 8 分（`compile`/`code`/`format` 各 2，`figures`/`ai_taste` 各 1）+ `check_latex_log.py`（6）+ `check_figures.py`（6）；**缺依赖/无产物记 skipped 0 分，不记通过** |
 
 `--submission` 可以是 `求解/` 本身，也可以是同时含 `论文/`、`求解/` 的工作区（会自动探测布局并在报告的 `layout_notes` 里说明）。报告同时输出 JSON 与 Markdown（维度表、逐条扣分理由、门禁原始输出、复现命令）。输出无时间戳 → **同一输入两次运行结果逐字节相同**。
 
@@ -137,7 +144,7 @@ python scripts/bench_apmcm.py --submission <求解目录|工作区> [--problem <
 - `fixtures/minimal-ok/2023B/`：最小合规样例（九节齐全、摘要含数字、`\cref` 有 label、`冻结数字.json` 与正文一致、`seed=42`、300dpi 图、无 `!` 的 log）。
 - `fixtures/typical-defect/2023B/`：典型缺陷样例（`\tableofcontents` + `\newpage`、只写 4 节、摘要无数字、`\cref` 无 label、log 有 3 个 `^!`、无 seed、正文数字与冻结数字不一致、72dpi 灰底小图、无依赖清单/README）。
 
-断言：合规样例 ≥60 且分差 ≥20（默认 `--min-gap 20`）。通过时退出码 0，不通过 1，输入错误 2。
+断言四件事：合规样例四个结构维度拿满分（25 / 20 / 20 / 15）；合规样例门禁维度**满分**；缺陷样例门禁维度**不得满分**（证明门禁真的在区分好坏）；合规样例 ≥60 且比缺陷样例高 ≥ `--min-gap`（默认 20）分。当前基线 **100.0 vs 25.9（分差 74.1）**。通过时退出码 0，不通过 1，输入错误 2。
 
 ## 已知限制（实话）
 

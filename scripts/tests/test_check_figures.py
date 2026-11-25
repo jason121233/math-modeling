@@ -114,14 +114,26 @@ class CliTests(unittest.TestCase):
             self.assertTrue(report.is_file(), "显式 --report 时必须写报告")
         self.assertIn(result.returncode, (0, 1))
 
-    @unittest.skipUnless(not PIL_AVAILABLE, "仅在缺少 Pillow 的环境验证跳过语义")
-    def test_missing_dependency_exit_3(self) -> None:  # pragma: no cover - 本机有 PIL
+    def test_missing_dependency_exit_3(self) -> None:
+        """缺 Pillow/numpy → 退出码 3、status=skipped（跳过不是通过）。
+
+        用 ``PYTHONPATH`` 放一个一导入就抛 ImportError 的 PIL / numpy 桩来稳定复现"缺依赖"：
+        旧写法只在恰好没装 Pillow 的机器上才真正断言，装了 Pillow 的 CI 上永远是 skipped。
+        """
         with support.temp_dir() as tmp:
             root = Path(tmp)
+            stubs = root / "stubs"
+            stubs.mkdir()
+            for module in ("PIL", "numpy"):
+                (stubs / f"{module}.py").write_text(
+                    'raise ImportError("simulated missing dependency (test stub)")\n', encoding="utf-8"
+                )
             (root / "a.png").write_bytes(b"x")
-            result = support.run_script(SCRIPT, tmp, "--json")
-        self.assertEqual(result.returncode, 3)
-        self.assertEqual(json.loads(support.decode(result.stdout))["status"], "skipped")
+            result = support.run_script(SCRIPT, tmp, "--json", env={"PYTHONPATH": str(stubs)})
+        self.assertEqual(result.returncode, 3, support.decode(result.stderr))
+        payload = json.loads(support.decode(result.stdout))
+        self.assertEqual(payload["status"], "skipped")
+        self.assertIn("缺少 Pillow/numpy", json.dumps(payload, ensure_ascii=False), "必须说明跳过原因")
 
 
 if __name__ == "__main__":

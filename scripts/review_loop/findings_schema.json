@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "ultramath/review-loop/finding",
   "title": "Review Loop Finding",
-  "description": "评审发现项的机器可读结构。必填 category/severity/claim/evidence/file/line/fixer；兼容 location 与 evidence_command 两个历史别名（adjudicate 会先归一化再校验）。BLOCK/MAJOR 的 evidence 必须非空，命令退出码 0 = claim 为真（问题存在）。",
+  "description": "评审发现项的机器可读结构。必填 category/severity/claim/evidence/file/line/fixer；兼容 location 与 evidence_command 两个历史别名（adjudicate 会先归一化再校验）。BLOCK/MAJOR 的 evidence 必须非空。证据命令退出码 == evidence_expect_exit（默认 0）= claim 为真（问题存在）；门禁类脚本证据必须写 evidence_expect_exit: 1。退出码 2/3、负数与超时 = 证据不可用，保留原严重程度并计入 pending_blocking，既不证实也不证伪。",
   "type": "object",
   "required": ["category", "severity", "claim", "evidence", "file", "line", "fixer"],
   "properties": {
@@ -25,11 +25,16 @@
     },
     "evidence": {
       "type": "string",
-      "description": "证明 claim 为真的可运行命令（退出码 0 = 问题存在）。只允许 python <本包 scripts/*.py> 与 git 只读子命令，由 evidence.py 白名单校验。BLOCK/MAJOR 必填。"
+      "description": "证明 claim 为真的可运行命令（字符串，或 JSON 数组字符串）。只允许 python <本包 scripts/ 内的只读检查器>（check_latex_log.py / check_figures.py / check_ai_taste.py，以及 review_loop 的 verify_all / blind_review / gates）与带判定选项的 git 只读形式（git diff --exit-code、git grep、git ls-files --error-unmatch、git rev-parse --verify 等），由 evidence.py 白名单校验，禁止 shell 管道与写文件类参数。BLOCK/MAJOR 必填。"
     },
     "evidence_command": {
       "type": "string",
       "description": "evidence 的历史别名，两者等价；adjudicate 会双向补齐。"
+    },
+    "evidence_expect_exit": {
+      "type": ["integer", "null"],
+      "enum": [0, 1, null],
+      "description": "证据命令的'成立退出码'。0（默认）= 退出码 0 表示 claim 成立、退出码 1 表示证伪。1 = 门禁类脚本语义：check_latex_log.py / check_figures.py / check_ai_taste.py / verify_all.py / gates.py / blind_review.py 等退出码 1 表示检查不通过（问题存在）、退出码 0 表示检查通过（误报），凡用这类脚本作 evidence 必须写 1，否则真问题会被当误报降级。"
     },
     "file": {
       "type": "string",
@@ -56,7 +61,13 @@
     },
     "fix_status": {
       "type": "string",
-      "enum": ["OPEN", "FIXED", "WONT_FIX"]
+      "enum": ["OPEN", "FIXED", "WONT_FIX"],
+      "description": "由 engine 复验写入：证据翻转为证伪即 FIXED"
+    },
+    "evidence_status": {
+      "type": "string",
+      "enum": ["PENDING", "PASS", "FAIL", "UNAVAILABLE", "REJECTED", "NA"],
+      "description": "由 adjudicate 写入：PASS 证实 / FAIL 证伪 / UNAVAILABLE 不可用（待复验，不降级）/ REJECTED 命令被白名单拒绝 / NA 免证据"
     }
   }
 }

@@ -5,6 +5,9 @@
 
 v0.7.0 修复: ``record_round`` 幂等 upsert（同一轮重跑覆盖而非追加，
 避免 rounds 变成 [1,1] 把收敛判定带偏），并校验新轮次严格递增。
+
+v0.7.4: 账本读写改用 ``common.read_text``（兼容带 BOM / 非 UTF-8 的手工编辑账本），
+``save_state`` 仍统一写 UTF-8 + LF。
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
-from review_loop.common import EXIT_INPUT, EXIT_OK, print_json, setup_stdio  # noqa: E402
+from review_loop.common import EXIT_INPUT, EXIT_OK, print_json, read_text, setup_stdio  # noqa: E402
 
 setup_stdio()
 
@@ -64,7 +67,7 @@ def new_state(
 
 def load_state(path: Path) -> ReviewLoopState:
     """读取账本;字段缺失时回退默认值,便于手工改本。"""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    data = json.loads(read_text(path))
     return ReviewLoopState(
         problem_id=str(data.get("problem_id", "")),
         max_rounds=int(data.get("max_rounds", 3)),

@@ -46,11 +46,18 @@ node scripts/validate-package.mjs             # 包结构 / presets / 技能 / �
 node scripts/validate-package.mjs --pack      # npm pack 内容与数量门槛
 node scripts/test-lib.mjs                     # JS 单测；不要用 node --test（沙箱 spawn EPERM）
 node scripts/check-host-contract.mjs --host <宿主 node_modules>
-python -m unittest discover -s scripts/tests -v   # 目录存在时
+python -m unittest discover -s scripts/tests -v   # Python 单测 + 基准自检（CI 必跑）
+python scripts/bench_apmcm.py --self-test
 node scripts/sync-standalone.mjs --check      # 公开仓 vs 内部副本字节一致
 ```
 
 `check-host-contract.mjs` 用宿主真实插件树校验每一行：包可解析、`Config` schema 合法、预设字段齐全（id/name/description/order/plugins）。它能提前抓出 "persona 用了 text: 而非 prefix:" 这类会导致整组预设消失的错误。
+
+技能树审计清单（`lib/index.js` 的 `REQUIRED_SKILL_FILES`）是启动时的硬门：包里缺任何一项，`auditSkillTree` 拒绝落位。因此：
+
+- 新增 `scripts/review_loop/` 模块并让任何 CLI import 它时，必须同步登记到 `REQUIRED_SKILL_FILES`；`validate-package.mjs` 与 `--pack` 直接读这份清单校验仓库与打包内容。
+- `python -m unittest scripts.tests.test_skill_tree_contract` 核对三件事：清单与真实 import 图一致、清单无孤儿项、`SKILL.md`/presets/模板/模型库里每个 `$SKILL_ROOT/<path>` 引用在同步后的技能树里真实存在（`benchmarks/`、`docs/`、`scripts/bench_apmcm.py` 等不进技能树，指南里不能以 `$SKILL_ROOT/` 引用它们）。
+- `retire` 只接受纯目录名（拒绝 `../`、绝对路径与 `.` 开头的内部目录名）；陈旧锁用 rename 认领回收，不要改回直接 `unlink` 锁文件（两个进程同时回收会双双持锁）。
 
 ## 发布检查清单
 
@@ -63,7 +70,8 @@ node scripts/sync-standalone.mjs --check      # 公开仓 vs 内部副本字节�
 7. `dsh --profile web --dump-config | Select-String ultramath` 能看到 1 + 5 行。
 8. 重启 DSH、新建会话，确认预设选择器出现 5 个预设、技能目录已同步。
 9. `README.md` 含安装示例，`CHANGELOG.md` 有对应版本，`locale/*.json` 与 `docs/DETAIL*.md` 路径真实存在。
-10. 版本号、`dsh.plugin.json` 与 `package.json` 保持一致（由发布负责人统一改）。
+10. 版本号统一：`package.json`、`dsh.plugin.json`、`package-lock.json` 根版本、`values/thresholds.json` 与 5 个 `presets/*/preset.yml` 的 `version` 必须一致（由发布负责人统一改；`validate-package.mjs` 的「版本一致性 / 随包版本载体」会拦漂移）。
+11. `CHANGELOG.md` 如实写明行为变化（尤其是会让旧命令失效的收紧，如证据命令白名单）。
 
 ## 显示元数据
 

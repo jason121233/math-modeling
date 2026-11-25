@@ -26,6 +26,7 @@ import { join } from "node:path";
 import {
   Config,
   apply,
+  acquireLock,
   auditSkillTree,
   bundledSkillSourceRoot,
   copyFilePreserving,
@@ -56,6 +57,22 @@ description: UltraMath 数学建模竞赛工作流。
 
 const FAKE_HOME = join(tmpdir(), "um-fake-home");
 
+/** makeSource 用的 review_loop 夹具：与 lib 的 REQUIRED_SKILL_FILES 保持同一份清单。 */
+const REVIEW_LOOP_FIXTURE = [
+  "__init__.py",
+  "common.py",
+  "consistency.py",
+  "schema.py",
+  "verify_all.py",
+  "gates.py",
+  "blind_review.py",
+  "evidence.py",
+  "adjudicate.py",
+  "state.py",
+  "engine.py",
+  "freeze_stamp.py",
+].map((name) => [`scripts/review_loop/${name}`, `# ${name}\n`]);
+
 /** 建一个最小的插件包根（含技能同步所需的全部部件）。 */
 function makeSource(root, overrides = {}) {
   const files = {
@@ -65,11 +82,13 @@ function makeSource(root, overrides = {}) {
     "templates/论文/论文.tex": "\\documentclass{article}\n",
     "templates/论文/论文.cls": "% cls\n",
     "scripts/check_latex_log.py": "print('ok')\n",
+    "scripts/check_figures.py": "print('ok')\n",
     "scripts/check_ai_taste.py": "print('ok')\n",
     // 不在 SCRIPT_ENTRY_RE 内的脚本不应随技能同步。
     "scripts/calibrate.py": "print('calibrate')\n",
-    "scripts/review_loop/engine.py": "print('engine')\n",
-    "values/thresholds.json": '{"version":"0.7.0"}\n',
+    "scripts/review_loop/findings_schema.json": '{"type":"array"}\n',
+    "values/thresholds.json": '{"version":"0.7.4"}\n',
+    ...Object.fromEntries(REVIEW_LOOP_FIXTURE),
     ...overrides,
   };
   for (const [rel, body] of Object.entries(files)) {
@@ -363,7 +382,40 @@ test("syncSkillTrees: 暂存校验失败时目标目录保持原状（不落半�
   assert.equal(result.failed.length, 1);
   assert.match(result.failed[0].error, /check_latex_log\.py/);
   assert.deepEqual(readdirSync(join(skills, "ultramath", "scripts")).sort(), before, "目标脚本集合不应变化");
-  assert.equal(readFileSync(join(skills, "ultramath", "values", "thresholds.json"), "utf8"), '{"version":"0.7.0"}\n');
+  assert.equal(readFileSync(join(skills, "ultramath", "values", "thresholds.json"), "utf8"), '{"version":"0.7.4"}\n');
+});
+
+test("auditSkillTree: 缺 review_loop 关键件（verify_all.py / findings_schema.json / check_figures.py）报错", () => {
+  const root = workspace();
+  const source = makeSource(join(root, "src"));
+  const staged = stageSkillTree(source, join(root, "staging"));
+  rmSync(join(staged, "scripts", "review_loop", "verify_all.py"));
+  rmSync(join(staged, "scripts", "review_loop", "findings_schema.json"));
+  rmSync(join(staged, "scripts", "check_figures.py"));
+  const problems = auditSkillTree(staged);
+  assert.equal(problems.length, 3);
+  assert.ok(problems.some((p) => p.includes("review_loop/verify_all.py")));
+  assert.ok(problems.some((p) => p.includes("findings_schema.json")));
+  assert.ok(problems.some((p) => p.includes("check_figures.py")));
+});
+
+test("auditSkillTree: 模型库目录为空视为缺件", () => {
+  const root = workspace();
+  const source = makeSource(join(root, "src"));
+  const staged = stageSkillTree(source, join(root, "staging"));
+  for (const entry of readdirSync(join(staged, "模型库"))) rmSync(join(staged, "模型库", entry));
+  const problems = auditSkillTree(staged).join("\n");
+  assert.match(problems, /模型库.*empty/);
+});
+
+test("auditSkillTree: 真实随包技能树通过审计（清单与仓库一致）", () => {
+  const root = workspace();
+  const staged = stageSkillTree(bundledSkillSourceRoot(), join(root, "staging"));
+  assert.deepEqual(auditSkillTree(staged), []);
+  // 真实包里被审计的关键件必须都真的进了暂存树，而不是清单漏项导致的"假通过"。
+  for (const rel of ["scripts/review_loop/verify_all.py", "scripts/review_loop/findings_schema.json", "scripts/check_ai_taste.py"]) {
+    assert.ok(existsSync(join(staged, ...rel.split("/"))), "真实随包树缺少 " + rel);
+  }
 });
 
 test("syncSkillTrees: 崩溃留下的 previous 在新包损坏时也会先恢复", () => {
@@ -393,6 +445,50 @@ test("syncSkillTrees: 退役技能目录被清理，当前技能目录不动", (
   assert.deepEqual(result.retired, ["old-skill"]);
   assert.equal(existsSync(join(skills, "old-skill")), false);
   assert.ok(existsSync(join(skills, "ultramath", "SKILL.md")));
+});
+
+test("syncSkillTrees: retire 拒绝路径穿越、绝对路径与内部目录名，技能根外不受影响", () => {
+  const root = workspace();
+  const source = makeSource(join(root, "src"));
+  const skills = join(root, "skills");
+  const outside = join(root, "outside");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "keep.txt"), "keep\n");
+  mkdirSync(join(skills, ".hidden-skill"), { recursive: true });
+  writeFileSync(join(skills, ".hidden-skill", "SKILL.md"), "hidden\n");
+
+  // 以 . 开头的目录名（含本插件的备份/锁/暂存名）一律拒绝：它们要么是用户隐藏目录，要么是内部状态。
+  const evil = ["../outside", join(root, "outside"), ".", "..", ".ultramath-previous", ".hidden-skill", "", 42];
+  const result = syncSkillTrees(source, skills, { retire: evil });
+
+  assert.deepEqual(result.retired, []);
+  assert.equal(result.failed.length, evil.length, "每个非法 id 都应单独报失败");
+  assert.ok(result.failed.every(({ error }) => /retire refused/.test(error)));
+  assert.equal(readFileSync(join(outside, "keep.txt"), "utf8"), "keep\n", "技能根之外的目录不得被删");
+  assert.equal(readFileSync(join(skills, ".hidden-skill", "SKILL.md"), "utf8"), "hidden\n", "点开头的目录不得经 retire 清理");
+  assert.ok(existsSync(join(skills, "ultramath", "SKILL.md")), "主流程不受非法 retire 项影响");
+});
+
+test("acquireLock: 新鲜锁超时返回 null；陈旧锁被回收；释放后可重新获取", () => {
+  const root = workspace();
+  const lock = join(root, ".ultramath.lock");
+  const busy = acquireLock(lock, { waitMs: 0 });
+  assert.equal(typeof busy, "function");
+  assert.equal(acquireLock(lock, { waitMs: 120 }), null, "锁被占用时应超时");
+  busy();
+  assert.equal(existsSync(lock), false, "释放后锁文件应消失");
+
+  writeFileSync(lock, "999999"); // 模拟已崩溃进程留下的锁
+  const old = new Date(Date.now() - 5 * 60_000);
+  utimesSync(lock, old, old);
+  const release = acquireLock(lock, { waitMs: 0 });
+  assert.equal(typeof release, "function", "陈旧锁应被回收并重新获取");
+  release();
+  assert.deepEqual(
+    readdirSync(root).filter((entry) => entry.startsWith(".ultramath.lock")),
+    [],
+    "回收陈旧锁不得留下 .stale-* 残片",
+  );
 });
 
 test("syncSkillTrees: 陈旧锁（进程已崩）会被回收", () => {

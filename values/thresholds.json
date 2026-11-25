@@ -1,17 +1,17 @@
 {
   "$comment": "UltraMath 阈值唯一来源。persona/SKILL.md/scripts 只引用此处，冲突以此为准。",
-  "version": "0.7.0",
+  "version": "0.7.4",
   "verify": {
     "passBelow": 0.1,
     "failAbove": 0.3,
-    "note": "Phase 2.5 独立验算：分歧率 < passBelow 判 PASS；passBelow~failAbove 判 SUSPECT（必须证据仲裁）；> failAbove 判 FAIL 并回退 Phase 2"
+    "note": "Phase 2.5 独立验算：分歧率 < passBelow 判 PASS；passBelow~failAbove 判 SUSPECT（必须证据仲裁）；> failAbove 判 FAIL 并回退 Phase 2。验算报告写在 求解/verifier-report.md，须含一行 `分歧率：x%`"
   },
   "blindReview": {
     "awardScore": 85,
     "floor": 70,
     "spreadRecheck": 20,
     "seats": 3,
-    "note": "三席独立盲评：单席 weighted_total >= awardScore 视为达到国一档；任一审委低于 floor 即不通过；同维席间差 > spreadRecheck 分视为证据冲突，带证据重评，不取平均"
+    "note": "三席独立盲评：任一席 weighted_total >= awardScore 且该席没有单维 < floor 视为达到国一档；任一席 weighted_total < floor，或任一席 blockers 非空，即不通过（阻断项一票否决）；同维席间差 > spreadRecheck 分进 recheck_dimensions，带证据重评，不取平均，重评不改写判定"
   },
   "compile": {
     "runs": 2,
@@ -20,10 +20,12 @@
   },
   "figures": {
     "minAvgScore": 80,
-    "minDpi": 300
+    "minDpi": 300,
+    "note": "check_figures.py 的 avg_score 为 10 分制，门禁按百分制 avg_score*10 >= minAvgScore 判定"
   },
   "aiTaste": {
-    "minAvgScore": 80
+    "minAvgScore": 80,
+    "note": "质量分 = 100 − AI 味指数，须 >= minAvgScore；只对中文论文判定——非中文论文或中文正文不足 200 字时退出码 3（SKIP），跳过不是通过，英文竞赛论文须显式 --soft ai_taste"
   },
   "numbers": {
     "maxMismatch": 0,
