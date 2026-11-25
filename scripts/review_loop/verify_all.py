@@ -519,7 +519,8 @@ def check_ai_taste(
     """复用随包 check_ai_taste.py 的 JSON 输出判定 AI 味质量分。
 
     传入的是沿 ``\\input`` 实际参与编译的全部 .tex（与 format/numbers/consistency 同一份文件集），
-    分章论文不再只查主文件。非中文论文 / 正文过短时检查器退出码 3 → SKIP（不算通过）。
+    分章论文不再只查主文件。中英文论文均判定（中文 ≥200 字走中文词表，否则英文 ≥200 词走
+    英文规则）；只有正文过短时检查器退出码 3 → SKIP（不算通过）。
     """
     tex_path = paper_dir / "论文.tex"
     if not tex_path.is_file():

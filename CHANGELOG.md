@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.5 (2026-11-25)
+
+本版补齐 0.7.4 暴露的两个口径缺口：英文论文的 AI 味不再"一律 SKIP 后交给 `--soft`"，而是真正判定；`gates.py paper` 与 `verify_all` 对同一交付给出相同退出码。
+
+### 行为变化（升级必读）
+
+- **feat(ai_taste-en)**: `check_ai_taste.py` 中英文都判定，按正文自动选语言。中文 ≥200 字（`CJK_MIN_CHARS`）走原中文规则（词表/句式/模板/段落均未改）；否则拉丁词 ≥200（`LATIN_MIN_WORDS`）走新增的英文四类规则——AI 套话（24 条固定短语，每命中 −6、单类上限 −60，刻意不收 robust / holistic / leverage 这类合法学术词）、句首连接词堆叠（moreover / furthermore / additionally 等 8 次内不扣、超出每次 −2、上限 −20）、句式重复（句首 4 词重复 ≥3 次 −3、整句原样重复 ≥2 次 −6、上限 −45）、段落过于均匀（≥3 段且每段 ≥25 词时词数标准差 <15 判 −20）。两者都不足才 SKIP（退出码 3，原因"正文过短"）。
+- **breaking(ai_taste-scope)**: 英文论文不再默认 SKIP。0.7.4 下"英文 → 退出码 3 → `--soft ai_taste`"的交付口径作废：英文正文 ≥200 词即参与打分，干净学术文本 index=0 / quality=100，套话密集文本可低至 26。JSON 顶层 `language` 由字符串改为 `{"code","cjk_chars","latin_words"}`（旧 `cjk_chars` 字段保留），每个文件新增 `words`，多文件权重中文按字、英文按词。
+- **fix(gates-soft)**: `gates.py paper` 新增 `--soft`（可重复），透传给 `verify_all` 与摘要，退出码与 `verify_all --soft` 完全一致；非 paper 门禁传 `--soft` 直接退出码 2（"`--soft` 仅 paper 门支持；其余门禁请直接修好，或用 verify_all 显式降级"），不再静默忽略。修复"同一工作区 `verify_all --soft ai_taste`=0 而 `gates.py paper`=3"的双入口不一致。
+- **docs/presets**: `SKILL.md`、`README.md` 门禁表、`presets/ultramath`、`presets/ultramath-reviewer`、`verify_all` docstring 与 `docs/TROUBLESHOOTING.md` 第 13 条同步"中英文均判定、正文过短才 SKIP、paper 门支持 `--soft`"。
+
+### 测试
+
+- `test_check_ai_taste.py` 20 项：英文必须 SKIP 的旧断言替换为干净英文应通过（≥80）、套话英文应失败（<80）、英文过短仍退出 3；中文用例全部保留（另含 `--dir` 与文件列表互斥）。
+- `test_gates.py` 27 项：新增 `test_soft_ai_taste_lowers_exit_code_to_zero`（SKIP 仍是 SKIP、仅不阻断、退出码 0）与 `test_cli_soft_is_scoped_to_paper_gate`（paper 0 / framework 2）。
+
 ## 0.7.4 (2026-11-25)
 
 本版是对 0.7.3 全仓库的深度审查修复：不改设计与功能，只修逻辑矛盾、规则冲突、边界遗漏与参数不匹配。下面凡标 **行为变化** 的条目，升级后旧写法会得到不同结果，请对照修改。

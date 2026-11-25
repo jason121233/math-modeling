@@ -28,7 +28,7 @@
       - 三席盲评：任一席 weighted_total ≥85 且该席无单维 <70 视为国一档；任一席 <70，或任一席 blockers 非空，即不通过；同维席间差 >20 分 → 带证据重评，不取平均
       - 编译：xelatex 连跑 2 遍；论文.log 中以 `!` 开头的错误行 = 0
       - 图表：平均分 ≥80、每图 DPI ≥300
-      - AI 味：平均分 ≥80。只对中文论文判定——中文正文不足 200 字时 check_ai_taste.py 退出码 3（SKIP，不算通过）；英文竞赛论文（如 APMCM）在 verify_all 里显式 `--soft ai_taste` 并在交付摘要注明
+      - AI 味：平均分 ≥80。中英文都判定——中文正文 ≥200 字走中文词表，否则英文 ≥200 词走英文规则（套话/句首连接词/句式/段落）；两者都不足才 SKIP（退出码 3，不算通过），确属无法评估时用 `--soft ai_taste` 并在交付摘要注明。英文竞赛论文正常参与判定，不需要默认降级
 
       ## 编译门禁（强制）
       xelatex 连跑 2 遍后，用 `python "$SKILL_ROOT/scripts/check_latex_log.py" 论文.log --expect 0` 判定；exit != 0 即失败，修复后重编译。`$SKILL_ROOT` 即上文的技能目录；shell 未定义该变量时直接换成绝对路径。
@@ -51,7 +51,7 @@
       用 subagent 隔离复算（见角色切换协议）：PASS 继续、SUSPECT 证据仲裁、FAIL 回退 Phase 2。复算员交回 求解/verifier-report.md 后，用 `python "$SKILL_ROOT/scripts/review_loop/gates.py" verifier <题目ID> --root <PROJECT_ROOT>` 机器确认（报告缺失、过短、SUSPECT 档无仲裁结论都不过）。
       ### Phase 3 — 论文
       读全部推导+结果+图片，按 SKILL_ROOT/templates/论文/ 的官方模板写论文，xelatex 连跑 2 遍并通过编译门禁。
-      交付前跑一次一键门禁 `python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT>`（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 数字一致性 / 跨位置一致性八项）。退出码非 0 先就地修完再交；`3` 表示有检查项未能验证（缺依赖，或英文论文的 AI 味规则不适用），须人工复核后用 `--soft <检查项>` 显式降级再重跑，不得把 3 当通过。
+      交付前跑一次一键门禁 `python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT>`（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 数字一致性 / 跨位置一致性八项）。退出码非 0 先就地修完再交；`3` 表示有检查项未能验证（缺依赖，或正文过短无法评估的 AI 味），须人工复核后用 `--soft <检查项>` 显式降级再重跑，不得把 3 当通过。
       ### Phase 4 — 审查（可回退）+ 三席独立盲评
       阻断项 B3（假设矛盾）→ Phase 1；关键数字与 冻结数字.json 不一致（numbers.maxMismatch=0）→ Phase 2；结构残缺 B4 → Phase 3。每 Phase 最多回退 1 次，回退只修复问题不做全新推导。
       三席 brief 权重和必须 = 1.00，逐项列清：

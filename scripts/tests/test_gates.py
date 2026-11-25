@@ -210,29 +210,64 @@ class PaperGateTests(unittest.TestCase):
         self.assertEqual(gates.exit_code_for_gate(result), 0)
         self.assertEqual({item["id"]: item["status"] for item in result["checks"]}["ai_taste"], "PASS")
 
-    def test_short_or_english_paper_leaves_ai_taste_unverified(self) -> None:
-        """正文过短（或英文论文）时 ai_taste 无法评估：paper 门不得假绿，退出码 3。"""
+    def _short_paper_workspace(self, tmp: str) -> Path:
+        """正文过短（英文 <200 词）的工作区：只有 ai_taste 无法评估，其余项齐。"""
+        workspace = Path(tmp) / "2026A"
+        paper = workspace / "论文"
+        paper.mkdir(parents=True)
+        (paper / "论文.tex").write_text(
+            "\\documentclass{article}\n\\begin{document}\n"
+            "\\begin{abstract}We obtain an objective of 0.8051 with an error of 3.2\\%.\\end{abstract}\n"
+            "\\section{核心公式汇总}\nThe objective is 0.8051 and the error is 3.2\\%.\n"
+            + "All computations were repeated on a second machine and the tables were regenerated.\n" * 8
+            + "\\end{document}\n",
+            encoding="utf-8",
+        )
+        (paper / "论文.pdf").write_bytes(b"%PDF-1.4 fake")
+        (workspace / "冻结数字.json").write_text(
+            json.dumps({"objective": 0.8051, "error_pct": 3.2}), encoding="utf-8"
+        )
+        return workspace
+
+    def test_short_paper_leaves_ai_taste_unverified(self) -> None:
+        """正文过短（中英文都不足下限）时 ai_taste 无法评估：paper 门不得假绿，退出码 3。"""
         with support.temp_dir() as tmp:
-            workspace = Path(tmp) / "2026A"
-            paper = workspace / "论文"
-            paper.mkdir(parents=True)
-            (paper / "论文.tex").write_text(
-                "\\documentclass{article}\n\\begin{document}\n"
-                "\\begin{abstract}We obtain an objective of 0.8051 with an error of 3.2\\%.\\end{abstract}\n"
-                "\\section{核心公式汇总}\nThe objective is 0.8051 and the error is 3.2\\%.\n"
-                + "All computations were repeated on a second machine and the tables were regenerated.\n" * 8
-                + "\\end{document}\n",
-                encoding="utf-8",
-            )
-            (paper / "论文.pdf").write_bytes(b"%PDF-1.4 fake")
-            (workspace / "冻结数字.json").write_text(
-                json.dumps({"objective": 0.8051, "error_pct": 3.2}), encoding="utf-8"
-            )
+            self._short_paper_workspace(tmp)
             result = gates.gate_paper(Path(tmp), "2026A")
         self.assertEqual(result["failed"], [])
         self.assertEqual(result["missing"], [])
         self.assertEqual(result["unverified"], ["ai_taste"], result)
         self.assertEqual(gates.exit_code_for_gate(result), 3)
+
+    def test_soft_ai_taste_lowers_exit_code_to_zero(self) -> None:
+        """显式 --soft ai_taste（确属规则不适用）后，paper 门与 verify_all 口径一致：0。
+
+        0.7.4 的 paper 门没有 --soft 入口，英文论文/短正文必然 3——同一工作区
+        verify_all 能给 0、gates 只能给 3，交付时无从对齐。这里锁定两条入口同口径。
+        """
+        with support.temp_dir() as tmp:
+            self._short_paper_workspace(tmp)
+            result = gates.gate_paper(Path(tmp), "2026A", soft=("ai_taste",))
+        self.assertEqual(result["failed"], [])
+        self.assertEqual(result["unverified"], [], result)
+        self.assertEqual(gates.exit_code_for_gate(result), 0)
+        statuses = {item["id"]: item["status"] for item in result["checks"]}
+        self.assertEqual(statuses["ai_taste"], "SKIP")  # SKIP 就是 SKIP，不改写成 PASS
+        self.assertFalse(
+            {item["id"]: item["blocking"] for item in result["checks"]}["ai_taste"]
+        )
+
+    def test_cli_soft_is_scoped_to_paper_gate(self) -> None:
+        """CLI：paper 门接受 --soft；别的门禁传 --soft 必须报输入错误（2），不得静默忽略。"""
+        with support.temp_dir() as tmp:
+            self._short_paper_workspace(tmp)
+            ok = support.run_script(
+                SCRIPT, "paper", "2026A", "--root", tmp, "--soft", "ai_taste", "--json"
+            )
+            wrong = support.run_script(SCRIPT, "framework", "2026A", "--root", tmp, "--soft", "ai_taste", "--json")
+        self.assertEqual(ok.returncode, 0, support.decode(ok.stdout))
+        self.assertEqual(wrong.returncode, 2)
+        self.assertIn("仅 paper 门", json.loads(support.decode(wrong.stdout))["error"])
 
     def test_missing_paper_artifact_blocks(self) -> None:
         """论文根本不存在时不能因为"其他项 N/A"而假绿。"""

@@ -17,7 +17,7 @@
       - 编译：xelatex 连跑 2 遍；论文.log 中以 `!` 开头的错误行 = 0
       - 关键数字：摘要/正文/结论/表格与 冻结数字.json 不一致数 = 0（numbers.maxMismatch=0）
       - 图表：平均分 ≥80、每图 DPI ≥300
-      - AI 味：平均分 ≥80。只对中文论文判定——中文正文不足 200 字时 check_ai_taste.py 退出码 3（SKIP，不算通过）；英文竞赛论文（如 APMCM）在 verify_all 里显式 `--soft ai_taste` 并在审查清单注明
+      - AI 味：平均分 ≥80。中英文都判定（中文正文 ≥200 字走中文词表，否则英文 ≥200 词走英文规则）；正文不足下限才 SKIP，确属无法评估时在 verify_all / gates paper 里用 `--soft ai_taste` 并在审查清单注明
 
       ## 编译门禁（强制）
       xelatex 连跑 2 遍后，用 `python "$SKILL_ROOT/scripts/check_latex_log.py" 论文.log --expect 0` 判定；exit != 0 即失败，退回作家修复后重编译。`$SKILL_ROOT` 即上文的技能目录；shell 未定义该变量时直接换成绝对路径。
@@ -38,7 +38,7 @@
       - 模型检验：对比≥2模型、敏感性存在且量化、假设≥5条标[强]/[弱]、建模求解同节、核心公式汇总节存在、可行性分析适当
       - 编译数值：check_latex_log.py 退出码 0（论文.log 中 `!` 开头错误行 = 0）、Overfull/Underfull 干净、关键数字与 冻结数字.json 一致（不一致数 = 0）
       - 附录：appendices 环境 + 完整可运行源码
-      - AI 味：平均分 ≥80（仅中文论文；SKIP 不算通过，见上文阈值）
+      - AI 味：平均分 ≥80（中英文均判定；只有正文不足下限时才 SKIP，SKIP 不算通过，见上文阈值）
       - 验算报告：求解/verifier-report.md 存在、≥100 字符，含一行 `分歧率：x%`；落在 10%–30% 时必须有仲裁结论（`gates.py verifier` 会卡这一条）
 
       ## 阻断项（一票否决）
@@ -59,8 +59,8 @@
       evidence_command 优先复用随包脚本（运行时位于 SKILL_ROOT/scripts/，即 ~/.dsh/skills/ultramath/scripts/，插件启动时自动同步），统一形式 `python "$SKILL_ROOT/scripts/<脚本名>" <目标>`：
       - check_latex_log.py：编译错误行（参数 = 论文.log，配 --expect 0；`--expect N` 是错误行数上限，errors ≤ N 才通过）
       - check_figures.py：图表规范（参数 = 求解/ 目录）
-      - check_ai_taste.py：去 AI 味（参数 = 论文 .tex 文件，可多个，或 --dir 论文/ 目录；仅中文论文）
-      - review_loop/verify_all.py：八项确定性门禁一次跑完（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 数字一致性 / 跨位置一致性）：`python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT> --json`。退出码 0 = 全部通过，1 = 不通过（含必备产物缺失），3 = 有检查项未能验证（缺依赖，或英文论文的 AI 味规则不适用），须人工复核——终审开始时先跑这一条，把输出当作 scorecard 里各维的客观依据，再补人判断。
+      - check_ai_taste.py：去 AI 味（参数 = 论文 .tex 文件，可多个，或 --dir 论文/ 目录；中文词表 / 英文规则按正文自动切换）
+      - review_loop/verify_all.py：八项确定性门禁一次跑完（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 数字一致性 / 跨位置一致性）：`python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT> --json`。退出码 0 = 全部通过，1 = 不通过（含必备产物缺失），3 = 有检查项未能验证（缺依赖，或正文过短无法评估的 AI 味），须人工复核——终审开始时先跑这一条，把输出当作 scorecard 里各维的客观依据，再补人判断。
       - review_loop/blind_review.py：三席评分卡机器判定（`python "$SKILL_ROOT/scripts/review_loop/blind_review.py" <工作区> [--require-award] [--seats N]`；读 `<工作区>/审稿/seat-{a,b,c}.json`，校验维度集、席位权重、证据、阻断项与席间分歧并算加权分）。写卡前先读 `SKILL_ROOT/templates/审稿/评分卡.md`。
       - review_loop/gates.py：逐阶段门禁（`gates.py framework|derivation|coding|verifier|paper <题目ID> --root <PROJECT_ROOT>`）。
       脚本可用时，BLOCK/MAJOR 的 evidence_command 直接写上述命令并真跑验证（随包检查器写 `"evidence_expect_exit": 1`）；脚本不可用时不要拿 shell 手工命令凑数——它不在白名单内，裁决器会记为「证据不可用」（不降档、转人工）。此时把手工取证过程写进 finding 的说明，并如实标注「未机器验证」。

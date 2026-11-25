@@ -257,14 +257,19 @@ def gate_paper(
     problem: str,
     scripts_dir: Path | str | None = None,
     thresholds: dict[str, Any] | None = None,
+    soft: Any = (),
 ) -> dict[str, Any]:
     """论文门禁:编译产物存在 + 论文侧检查（格式/占位符/AI 味/数字一致/跨处一致）全部通过。
 
     论文门禁只对论文侧负责,上游产物（``求解/`` 的代码与图片）由 coding 门禁管,
     无 TeX 属环境事实,因此 ``compile``/``code``/``figures`` 允许 N/A;但 ``format``/
     ``placeholder``/``ai_taste``/``numbers``/``consistency`` 缺产物即失败——论文本身
-    没写完不能算过。产物在但没验证成（缺依赖、英文论文规则不适用）计入 ``unverified``，
+    没写完不能算过。产物在但没验证成（缺依赖、正文过短）计入 ``unverified``，
     CLI 退出码为 3，不能当通过。
+
+    ``soft`` 与 ``verify_all`` 同义：显式降级的检查项失败降 WARN、其 SKIP 不再阻断。
+    英文论文正常参与 AI 味判定（中英文规则自动切换），只有正文过短这类"确实无法判定"
+    的情况才该用 ``--soft ai_taste``，且必须在交付摘要注明——不是为了变绿。
     """
     allowed_missing = PAPER_ALLOWED_MISSING
     workspace = resolve_workspace(root, problem)
@@ -280,11 +285,12 @@ def gate_paper(
     report = verify_all(
         root,
         problem,
+        soft=soft,
         allow_missing=allowed_missing,
         scripts_dir=scripts_dir,
         thresholds=thresholds,
     )
-    summary = summarize_checks([artifact, *report["checks"]], allow_missing=allowed_missing)
+    summary = summarize_checks([artifact, *report["checks"]], soft=soft, allow_missing=allowed_missing)
     summary.update({"gate": "paper", "passed": summary["all_pass"]})
     return summary
 
@@ -295,6 +301,7 @@ def _run_gate(
     problem: str,
     scripts_dir: Path | str | None = None,
     thresholds: dict[str, Any] | None = None,
+    soft: Any = (),
 ) -> dict[str, Any]:
     """按子命令名分派门禁。"""
     workspace = resolve_workspace(root, problem)
@@ -303,7 +310,7 @@ def _run_gate(
         "derivation": lambda: gate_derivation(workspace),
         "coding": lambda: gate_coding(workspace),
         "verifier": lambda: gate_verifier(workspace, thresholds),
-        "paper": lambda: gate_paper(root, problem, scripts_dir, thresholds),
+        "paper": lambda: gate_paper(root, problem, scripts_dir, thresholds, soft),
     }
     if name not in dispatch:
         raise ValueError(f"未知门禁: {name}")
@@ -324,6 +331,7 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog=(
             "verifier 门: 报告须写明「分歧率：x%」；< passBelow PASS，passBelow~failAbove 须附仲裁，> failAbove FAIL。\n"
             "paper 门包含: 编译产物存在性、check_latex_log 结果、图表/占位符/AI 味分数、数字一致性、跨处数字一致。\n"
+            "paper 门支持 --soft <检查项>（与 verify_all 同义）：确属规则不适用（如正文过短无法判定 AI 味）时显式降级。\n"
             "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 有检查项未能验证(paper 门)。"
         ),
     )
@@ -332,6 +340,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", default=".", help="项目根目录(默认当前目录)")
     parser.add_argument("--scripts-dir", default=None, help="检查脚本目录(默认随包 scripts/)")
     parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
+    parser.add_argument(
+        "--soft",
+        action="append",
+        default=[],
+        metavar="CHECK",
+        help="仅 paper 门: 降级为 WARN 的检查项(可重复),例如正文过短时降级 ai_taste",
+    )
     parser.add_argument("--json", action="store_true", help="输出 JSON(默认行为,保留此开关兼容调用方)")
     return parser
 
@@ -340,9 +355,18 @@ def main() -> None:
     """CLI 入口,输出统一 JSON。"""
     args = _build_parser().parse_args()
     root = Path(args.root).resolve()
+    if args.soft and args.gate != "paper":
+        print_json(
+            {
+                "gate": args.gate,
+                "passed": False,
+                "error": "--soft 仅 paper 门支持；其余门禁请直接修好，或用 verify_all 显式降级",
+            }
+        )
+        sys.exit(EXIT_INPUT)
     try:
         thresholds = load_thresholds(args.thresholds)
-        payload = _run_gate(args.gate, root, args.problem, args.scripts_dir, thresholds)
+        payload = _run_gate(args.gate, root, args.problem, args.scripts_dir, thresholds, args.soft)
     except (ValueError, OSError) as error:
         print_json({"gate": args.gate, "passed": False, "error": str(error)})
         sys.exit(EXIT_INPUT)

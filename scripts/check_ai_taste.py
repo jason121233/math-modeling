@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""去 AI 味检测 — 输出 AI 味指数（0-100，越低越好）与质量分（100-指数）。
+"""去 AI 味检测（中文 / 英文）— 输出 AI 味指数（0-100，越低越好）与质量分（100-指数）。
 
 用法::
 
@@ -24,7 +24,15 @@ v0.7.4 修复:
 - 支持一次传多个 .tex 文件（``verify_all`` 传入的是沿 ``\\input`` 实际参与编译的全部文件，
   分章论文不再只查主文件）；多文件按各文件中文字数加权求平均，短文件不再稀释总分。
 
-退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（非中文论文或正文过短，规则不适用——跳过不是通过）。
+v0.7.5 新增:
+- **英文论文不再一律 SKIP**：新增英文规则（AI 套话 / 句首连接词堆叠 / 句式重复 /
+  段落长度过于均匀）。按正文自动选规则：中文 ≥200 字 → 中文词表；否则拉丁词
+  ≥200 → 英文规则；两者都不足才 SKIP（正文过短，退出码 3）。英文论文的 AI 味分
+  从此参与 ``verify_all`` / ``gates.py paper`` 判定，不再需要默认 ``--soft ai_taste``。
+  英文词表只收"几乎只在生成式文本里高密度出现"的套话，不收 robust / holistic /
+  leverage 这类在技术写作中合法的词，避免误伤正常论文。
+
+退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 跳过（正文过短，无足够文本评估——跳过不是通过）。
 """
 
 from __future__ import annotations
@@ -110,10 +118,61 @@ _BRACES_RE = re.compile(r"[{}]")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
 
-# 适用性判定：中文正文少于此字数即不做 AI 味判定（词表与句式规则都是中文的）
+# 适用性判定：正文足够长才做判定（中文 ≥200 字走中文词表；否则英文 ≥200 词走英文规则）
 CJK_MIN_CHARS = 200
-# 中文不足但拉丁词达到此数，判为非中文论文（英文竞赛论文），而不是"正文过短"
 LATIN_MIN_WORDS = 200
+
+# ── 英文检测规则 ────────────────────────────────────────────
+# 英文 AI 套话：只收"几乎只在生成式文本里高密度出现"的短语。robust / holistic /
+# leverage / crucial 这类在技术写作中合法的词一律不收——检测器误伤正常论文的代价
+# 比漏检高得多。匹配时统一小写。
+AI_PHRASES_EN = (
+    "delve into",
+    "delves into",
+    "delving into",
+    "it is important to note",
+    "it is worth noting",
+    "it is crucial to note",
+    "in the realm of",
+    "in today's world",
+    "a testament to",
+    "plays a crucial role",
+    "plays a vital role",
+    "pivotal role",
+    "underscores the importance",
+    "shed light on",
+    "unravel the",
+    "intricate interplay",
+    "multifaceted",
+    "seamless integration",
+    "game-changer",
+    "paradigm shift",
+    "at the forefront of",
+    "comprehensive understanding",
+    "ever-evolving landscape",
+    "rapidly evolving landscape",
+)
+# 句首连接词：AI 英文的典型节奏是每段都以 Moreover / Furthermore / Additionally 起句。
+CONNECTIVES_EN = (
+    "moreover",
+    "furthermore",
+    "additionally",
+    "in addition",
+    "overall",
+    "in conclusion",
+    "to sum up",
+    "firstly",
+    "secondly",
+    "thirdly",
+    "finally",
+    "on the other hand",
+)
+# 长论文里 8 次以内属正常行文，超出部分才扣分（避免把合法的数学写作判成 AI）
+CONNECTIVE_FREE = 8
+
+# 段落均匀度：英文段落词数标准差低于此值判"过于均匀"（AI 生成文本的段落长度往往一致）
+EN_PARAGRAPH_MIN_WORDS = 25
+EN_PARAGRAPH_STD_MIN = 15
 
 
 def language_stats(texts: list[str]) -> dict:
@@ -127,36 +186,68 @@ def language_stats(texts: list[str]) -> dict:
     return {"cjk_chars": cjk_chars, "latin_words": latin_words}
 
 
-def applicability(stats: dict) -> str | None:
-    """返回不适用原因；适用返回 None。"""
+def detect_language(stats: dict) -> tuple[str | None, str | None]:
+    """按正文自动选规则：中文 ≥200 字 → ``zh``；否则英文 ≥200 词 → ``en``。
+
+    两者都不足时返回 ``(None, 原因)``——正文过短，无足够文本评估（不是"非中文论文"）。
+    """
     if stats["cjk_chars"] >= CJK_MIN_CHARS:
-        return None
+        return "zh", None
     if stats["latin_words"] >= LATIN_MIN_WORDS:
-        return (
-            f"非中文论文（中文正文 {stats['cjk_chars']} 字 < {CJK_MIN_CHARS}，拉丁词 "
-            f"{stats['latin_words']} ≥ {LATIN_MIN_WORDS}），中文 AI 味规则不适用"
-        )
-    return (
-        f"正文过短（中文 {stats['cjk_chars']} 字 < {CJK_MIN_CHARS}，拉丁词 "
-        f"{stats['latin_words']} < {LATIN_MIN_WORDS}），无足够文本评估 AI 味"
+        return "en", None
+    return None, (
+        f"正文过短（中文 {stats['cjk_chars']} 字 < {CJK_MIN_CHARS}，"
+        f"英文 {stats['latin_words']} 词 < {LATIN_MIN_WORDS}），无足够文本评估 AI 味"
     )
 
 
-def extract_prose(text: str) -> str:
-    """把 .tex 源码压成中文正文：去注释/数学/代码/命令名，只留可读句子。"""
+def applicability(stats: dict) -> str | None:
+    """兼容旧接口：返回不适用原因（仅"正文过短"一种）；适用返回 None。"""
+    return detect_language(stats)[1]
+
+
+def _strip_tex(text: str) -> str:
+    """去注释 / 数学环境 / 代码 / 命令名 / 花括号，只留可读文字（中英文共用）。"""
     stripped = _COMMENT_RE.sub(" ", text)
     stripped = _VERBATIM_ENV_RE.sub(" ", stripped)
     stripped = _MATH_ENV_RE.sub(" ", stripped)
     stripped = _DISPLAY_MATH_RE.sub(" ", stripped)
     stripped = _INLINE_MATH_RE.sub(" ", stripped)
     stripped = _COMMAND_WITH_ARGS_RE.sub(" ", stripped)
-    stripped = _BRACES_RE.sub(" ", stripped)
+    return _BRACES_RE.sub(" ", stripped)
+
+
+def extract_prose(text: str) -> str:
+    """把 .tex 源码压成中文正文：只留中文占比足够的行，排除表格/路径/参数碎片。"""
+    stripped = _strip_tex(text)
     lines = []
     for line in stripped.splitlines():
         line = line.strip()
-        # 中文正文行：中文占比足够，排除表格/路径/参数等碎片行
         if len(_CJK_RE.findall(line)) >= 6:
             lines.append(line)
+    return "\n".join(lines)
+
+
+def extract_prose_en(text: str) -> str:
+    """把 .tex 源码压成英文正文。
+
+    判定一行是"正文"而不是表格/路径/参数：拉丁词 ≥6，且字母占非空白字符的一半以上
+    （表格行数字多、字母少，会被排除）。
+    """
+    stripped = _strip_tex(text)
+    lines = []
+    for line in stripped.splitlines():
+        line = line.strip()
+        words = _LATIN_WORD_RE.findall(line)
+        if len(words) < 6:
+            continue
+        compact = "".join(line.split())
+        if not compact:
+            continue
+        letters = sum(1 for char in compact if char.isalpha())
+        if letters < 0.5 * len(compact):
+            continue
+        lines.append(line)
     return "\n".join(lines)
 
 
@@ -166,6 +257,21 @@ def prose_sentences(prose: str) -> list[str]:
     for part in re.split(r"[。！？；!?;\n]", prose):
         part = part.strip()
         if len(_CJK_RE.findall(part)) >= 10:
+            out.append(part)
+    return out
+
+
+def prose_sentences_en(prose: str) -> list[str]:
+    """切英文句（句号/问号/感叹号/分号 + 任意空白），只保留 ≥8 词的句子。
+
+    不在换行处切句：.tex 源码常按 80 列硬换行，按 ``\\n`` 切会把一句话劈成两个
+    不足 8 词的碎片而整句丢失（句式重复检测随之失灵）。``\\s+`` 已覆盖换行。
+    ``e.g.`` / ``et al.`` 这类缩写会切出极短碎片，被词数下限自然过滤。
+    """
+    out = []
+    for part in re.split(r"(?<=[.!?;])\s+", prose):
+        part = part.strip()
+        if len(_LATIN_WORD_RE.findall(part)) >= 8:
             out.append(part)
     return out
 
@@ -272,6 +378,102 @@ def check_paragraph_length(text: str, prose: str | None = None) -> dict:
     return {"name": "段落长度", "found": [], "total": 0, "score": 0}
 
 
+def check_ai_phrases_en(prose: str) -> dict:
+    """英文 AI 套话：每命中一次扣 6 分，单类最多扣 60（4 处即不达标线）。"""
+    lowered = prose.lower()
+    found = []
+    for phrase in AI_PHRASES_EN:
+        count = lowered.count(phrase)
+        if count > 0:
+            found.append({"phrase": phrase, "count": count})
+    total = sum(item["count"] for item in found)
+    return {
+        "name": "AI 套话（英文）",
+        "found": found,
+        "total": total,
+        "score": min(60, total * 6),
+    }
+
+
+def check_connectives_en(prose: str) -> dict:
+    """英文句首连接词堆叠：8 次以内不扣，超出部分每次 2 分，最多 20。
+
+    只数**句首**的 Moreover / Furthermore / Additionally 这类词——它们出现在句中
+    是正常行文，密集出现在段首才是模板化节奏。
+    """
+    counts: Counter[str] = Counter()
+    total = 0
+    for sentence in prose_sentences_en(prose):
+        head = sentence.lstrip(" \t\"'([").lower()
+        for connective in CONNECTIVES_EN:
+            if not head.startswith(connective):
+                continue
+            tail = head[len(connective):]
+            if tail and tail[0] not in " ,;:":
+                continue
+            counts[connective] += 1
+            total += 1
+            break
+    excess = max(0, total - CONNECTIVE_FREE)
+    return {
+        "name": "连接词堆叠（英文）",
+        "found": [{"phrase": key, "count": value} for key, value in counts.items()],
+        "total": total,
+        "score": min(20, excess * 2),
+    }
+
+
+def check_sentence_repetition_en(prose: str) -> dict:
+    """英文句式重复：句首 4 词重复 ≥3 次、整句原样重复 ≥2 次才扣分。"""
+    sentences = prose_sentences_en(prose)
+    if len(sentences) < 5:
+        return {"name": "句式重复（英文）", "found": [], "total": 0, "score": 0}
+
+    openings = [" ".join(_LATIN_WORD_RE.findall(sentence.lower())[:4]) for sentence in sentences]
+    starts = Counter(openings)
+    repeated = {key: value for key, value in starts.items() if key and value >= 3}
+    duplicates = {sentence: count for sentence, count in Counter(sentences).items() if count >= 2}
+
+    found = [{"phrase": key, "count": value} for key, value in repeated.items()]
+    found += [{"phrase": sentence[:60], "count": count} for sentence, count in duplicates.items()]
+    penalty = sum(value - 2 for value in repeated.values()) * 3
+    penalty += sum(count - 1 for count in duplicates.values()) * 6
+    return {
+        "name": "句式重复（英文）",
+        "found": found,
+        "total": len(found),
+        "score": min(45, penalty),
+    }
+
+
+def check_paragraph_length_en(prose: str) -> dict:
+    """英文段落长度过于均匀（标准差 <15 词）判 AI 味：正常学术写作的段落长短差异明显。
+
+    段落按**空行**切分，段落内部的硬换行先并成空格——.tex 源码常按 80 列折行，
+    按单个 ``\\n`` 切会把一段拆成多段、让"段落均匀"这条规则失效。
+    """
+    blocks = [re.sub(r"\s*\n\s*", " ", block).strip() for block in re.split(r"\n\s*\n", prose)]
+    paragraphs = [
+        paragraph
+        for paragraph in blocks
+        if len(_LATIN_WORD_RE.findall(paragraph)) >= EN_PARAGRAPH_MIN_WORDS
+    ]
+    if len(paragraphs) < 3:
+        return {"name": "段落长度（英文）", "found": [], "total": 0, "score": 0}
+
+    lengths = [len(_LATIN_WORD_RE.findall(paragraph)) for paragraph in paragraphs]
+    average = sum(lengths) / len(lengths)
+    std = (sum((length - average) ** 2 for length in lengths) / len(lengths)) ** 0.5
+    if std < EN_PARAGRAPH_STD_MIN:
+        return {
+            "name": "段落长度（英文）",
+            "found": [{"phrase": f"段落词数标准差={std:.0f}（过小）", "count": 1}],
+            "total": 1,
+            "score": 20,
+        }
+    return {"name": "段落长度（英文）", "found": [], "total": 0, "score": 0}
+
+
 # ── 主流程 ──────────────────────────────────────────────────
 
 def _grade_of(index: int) -> str:
@@ -283,25 +485,42 @@ def _grade_of(index: int) -> str:
     return "[FAIL] 较差"
 
 
-def analyze_file(filepath: str | Path) -> dict:
-    """分析单个文件，返回指数（越低越好）与质量分（越高越好）。"""
+def analyze_file(filepath: str | Path, language: str = "zh") -> dict:
+    """分析单个文件，返回指数（越低越好）与质量分（越高越好）。
+
+    ``language`` 决定规则集：``zh`` 用中文词表/句式规则，``en`` 用英文套话/连接词/
+    句式/段落规则。加权用的长度字段随之切换（中文按字、英文按词）。
+    """
     text = read_text(filepath)
-    prose = extract_prose(text)
-    checks = [
-        check_ai_phrases(text, prose),
-        check_template_phrases(text, prose),
-        check_problem_list(text, prose),
-        check_sentence_repetition(text, prose),
-        check_paragraph_length(text, prose),
-    ]
+    if language == "en":
+        prose = extract_prose_en(text)
+        checks = [
+            check_ai_phrases_en(prose),
+            check_connectives_en(prose),
+            check_sentence_repetition_en(prose),
+            check_paragraph_length_en(prose),
+        ]
+        words = len(_LATIN_WORD_RE.findall(prose))
+    else:
+        prose = extract_prose(text)
+        checks = [
+            check_ai_phrases(text, prose),
+            check_template_phrases(text, prose),
+            check_problem_list(text, prose),
+            check_sentence_repetition(text, prose),
+            check_paragraph_length(text, prose),
+        ]
+        words = 0
     total_score = min(100, sum(check["score"] for check in checks))
     total_issues = sum(check["total"] for check in checks)
     return {
         "file": str(filepath),
+        "language": language,
         "total_score": total_score,
         "quality_score": 100 - total_score,
         "total_issues": total_issues,
-        "cjk_chars": len(_CJK_RE.findall(prose)),  # 多文件按中文字数加权
+        "cjk_chars": len(_CJK_RE.findall(prose)),  # 多文件按中文字数加权（zh）
+        "words": words,  # 多文件按英文词数加权（en）
         "checks": check_issues(checks),
         "grade": _grade_of(total_score),
     }
@@ -343,6 +562,8 @@ def print_report(result: dict, threshold: float) -> None:
 
 def _collect_targets(args: argparse.Namespace) -> tuple[list[Path], str | None]:
     """收集待检测 .tex 文件；返回 (文件列表, 错误说明)。"""
+    if args.dir and args.files:
+        return [], "不能同时指定 --dir 与文件列表（二选一）"
     if args.dir:
         directory = Path(args.dir)
         if not directory.is_dir():
@@ -358,16 +579,17 @@ def _collect_targets(args: argparse.Namespace) -> tuple[list[Path], str | None]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="去AI味检测工具（中文论文；输出 AI 味指数与质量分）",
+        description="去AI味检测工具（中文/英文论文；输出 AI 味指数与质量分）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "阈值: --threshold 为达标所需的最低质量分（质量分=100-AI味指数），\n"
             "默认读 values/thresholds.json 的 aiTaste.minAvgScore（缺省 80）。\n"
+            "规则: 中文 ≥200 字用中文词表；否则英文 ≥200 词用英文规则（套话/连接词/句式/段落）。\n"
             "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 /\n"
-            "3 跳过：非中文论文（如英文竞赛论文）或中文正文不足 200 字，中文 AI 味规则不适用——跳过不是通过。"
+            "3 跳过：正文过短（中文 <200 字且英文 <200 词），无足够文本评估——跳过不是通过。"
         ),
     )
-    parser.add_argument("files", nargs="*", help="一个或多个 .tex 文件（多文件按中文字数加权）")
+    parser.add_argument("files", nargs="*", help="一个或多个 .tex 文件（多文件按正文长度加权）")
     parser.add_argument("--dir", help="目录下所有 .tex 文件（递归）")
     parser.add_argument("--threshold", type=float, default=None, help="达标质量分（默认读 thresholds.json）")
     parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
@@ -407,11 +629,18 @@ def main() -> None:
                 print(f"[FAIL] {problem}")
         sys.exit(EXIT_INPUT)
 
-    # 适用性：中文词表只对中文正文有意义。提取不到中文时旧版得到"全 0 → 质量分 100"的空洞 PASS。
+    # 适用性：中文 ≥200 字走中文词表；否则英文 ≥200 词走英文规则；都不足才 SKIP。
     stats = language_stats(list(texts.values()))
-    not_applicable = applicability(stats)
-    if not_applicable is not None:
-        payload = {"status": "skip", "reason": not_applicable, "files": len(files), **stats, "passed": False}
+    language, not_applicable = detect_language(stats)
+    if language is None:
+        payload = {
+            "status": "skip",
+            "reason": not_applicable,
+            "files": len(files),
+            "language": {"code": None, **stats},
+            **stats,
+            "passed": False,
+        }
         if args.json:
             print_json(payload)
         else:
@@ -423,9 +652,12 @@ def main() -> None:
     if threshold is None:
         threshold = float(get_threshold(load_thresholds(args.thresholds), "aiTaste", "minAvgScore", 80))
 
-    results = [analyze_file(path) for path in texts]
-    # 多文件按中文字数加权：分章论文里很短的章节文件不再与长章节等权
-    weights = [max(1, int(item["cjk_chars"])) for item in results]
+    results = [analyze_file(path, language) for path in texts]
+    # 多文件按正文长度加权（中文按字、英文按词）：很短的章节不再与长章节等权
+    if language == "en":
+        weights = [max(1, int(item["words"])) for item in results]
+    else:
+        weights = [max(1, int(item["cjk_chars"])) for item in results]
     avg_index = round(sum(item["total_score"] * weight for item, weight in zip(results, weights)) / sum(weights), 1)
     avg_quality = round(100 - avg_index, 1)
     passed = avg_quality >= threshold
@@ -440,6 +672,7 @@ def main() -> None:
                         "index": item["total_score"],
                         "quality": item["quality_score"],
                         "cjk_chars": item["cjk_chars"],
+                        "words": item["words"],
                         "grade": item["grade"],
                         "issues": item["checks"],
                     }
@@ -448,7 +681,9 @@ def main() -> None:
                 "avg_index": avg_index,
                 "avg_quality": avg_quality,
                 "threshold": threshold,
-                "language": stats,
+                "language": {"code": language, **stats},
+                "cjk_chars": stats["cjk_chars"],  # 兼容旧键（0.7.4 及以前直接读顶层）
+                "latin_words": stats["latin_words"],
                 "passed": passed,
             }
         )

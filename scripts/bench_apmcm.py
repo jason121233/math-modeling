@@ -23,7 +23,7 @@
    （正文数字 vs 求解目录下的 ``冻结数字.json``），不重复实现。
 4. 可复现性   15：求解代码存在、``seed=42``、依赖清单、运行说明、结果/图片非空。
 5. 门禁串联   20：``verify_all.py``（8 分）+ ``check_latex_log.py``（6）+
-   ``check_figures.py``（6）的实际输出聚合；缺依赖/无输入/规则不适用（如英文论文的
+   ``check_figures.py``（6）的实际输出聚合；缺依赖/无输入/正文过短无法评估的
    ai_taste）记 skipped（0 分，不算通过），并在报告里注明原因。
    verify_all 的 8 分只取 ``compile/code/format``（各 2）与 ``figures/ai_taste``（各 1）
    五项——这是基准自身的计分口径；``placeholder`` 由结构合规维度覆盖、``numbers`` 由
@@ -1172,6 +1172,20 @@ def render_report(payload: dict[str, Any]) -> str:
 
 # ── 自检 ────────────────────────────────────────────────────────────────
 
+def _module_importable(name: str) -> bool:
+    """模块能真正 import 才算可用。
+
+    只看 ``find_spec`` 不够：测试会用 ``PIL.py`` 桩模块模拟"未安装"，
+    此时 spec 存在但 import 抛 ImportError；按 spec 判容量会把上限算成 20，
+    而子进程里的 check_figures 实际只能 SKIP，自检于是假红。
+    """
+    try:
+        importlib.import_module(name)
+    except Exception:  # ImportError / 依赖链缺失 / 桩模块主动抛出，一律视为不可用
+        return False
+    return True
+
+
 def _gate_capacity() -> tuple[float, list[str]]:
     """本机能验证到的「门禁串联」上限（满分 20）与未验证项说明。
 
@@ -1186,7 +1200,7 @@ def _gate_capacity() -> tuple[float, list[str]]:
     """
     capacity = DIMENSION_MAX["gates"]
     missing: list[str] = []
-    if importlib.util.find_spec("PIL") is None or importlib.util.find_spec("numpy") is None:
+    if not (_module_importable("PIL") and _module_importable("numpy")):
         capacity -= GATE_POINTS_VERIFY["figures"] + GATE_POINTS_FIGURES
         missing.append("缺 Pillow/numpy → 图表项（1+6 分）未验证")
     return capacity, missing
