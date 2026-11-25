@@ -48,7 +48,7 @@ ARIMA 基线的 0.113；第二问以最小化平均等待时间为目标建立�
   \min_{\theta}\ \frac{1}{n}\sum_{i=1}^{n}\left(y_i - f_{\theta}(\mathbf{x}_i)\right)^2
   \label{eq:loss}
 \end{equation}
-按 \cref{eq:loss} 训练后得到网格级预测值，平均相对误差 0.064。
+按 \cref{eq:loss} 训练后得到网格级预测值，平均相对误差 0.064\cite{ref1}。
 
 \subsection{问题二：选址优化模型}
 \begin{equation}
@@ -56,7 +56,7 @@ ARIMA 基线的 0.113；第二问以最小化平均等待时间为目标建立�
   \quad \text{s.t.}\ \sum_{j} a_{ij} x_j \ge 1,\ x_j \in \{0,1\}
   \label{eq:siting}
 \end{equation}
-用遗传算法求解 \cref{eq:siting}，种群 200、迭代 300 代，得到最优新增桩位集合。
+用遗传算法求解 \cref{eq:siting}，种群 200、迭代 300 代，得到最优新增桩位集合\cite{ref2}。
 
 \section{核心公式汇总与建模思路回顾}
 本节汇总 \cref{eq:loss} 与 \cref{eq:siting}，并给出对应的变量含义与量纲：

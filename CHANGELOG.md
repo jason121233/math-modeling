@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.6 (2026-11-26)
+
+本版把《论文生成 skill 病根与硬规则》里优先级最高的两道数据闸落地：**G1 数字单一来源**与 **G3 引用闸门**；同时把写作阶段 R1–R7 与 Phase 4 自检 12 问写回 `SKILL.md`，让“写的时候”就守规则，而不是定稿后靠人眼抓。
+
+### 新增门禁
+
+- **feat(g1-numbers)**: 新增 `scripts/check_numbers.py` 与 `scripts/review_loop/number_trace.py`。全文（摘要/正文/表/图注/附录）每个数字 token 必须回溯到 `results/numbers.json` 或 `求解/**/冻结数字.json`；支持 `{value, unit, source}` 与裸值两种写法；同 key 在不同注册表取不同值直接 FAIL；`{{key}}` 必须能在注册表解析，未知占位/括号不配对 FAIL。白名单只放过年份、章节/图表/公式号、`第N步`、页码、`0-1` 方法记号、月份/日期、保留 N 位小数等结构性数字；结果、参数、百分比、区间端点不在白名单。**整数 token 不再四舍五入匹配小数注册值**：`0` 不会匹配 `0.064`，修掉旧 `numbers` 检查最危险的假绿。
+- **feat(g3-citations)**: 新增 `scripts/check_citations.py` 与 `scripts/review_loop/citations.py`。解析 `\begin{thebibliography}`、`.bib`、`results/bibliography.json` 三种文献源；检查空括号 `[ ]` / `[ , ]`、未被正文引用的文献、`[n]` 数字引用越界、每千字引用密度（中文按字、英文按词，默认 ≥1.5/千字）、文献访问日期晚于提交日期。正文 <200 字/词时密度不判定（避免短论文误报），空括号/未引/越界仍照查。没给提交日期但有访问日期记 **SKIP（退出码 3）**，不冒充通过；`--submission-date`、`ULTRAMATH_SUBMISSION_DATE`、`values/thresholds.json` 的 `citations.submissionDate` 三处可取。
+- **feat(verify_all)**: `verify_all` 检查项从 8 项扩到 **10 项**：`compile, code, format, placeholder, figures, ai_taste, numbers, traceability, citations, consistency`；新增 `--submission-date`，并把 `citations` / `traceability` 接入 `--soft` 与退出码 3 的未验证收集。`check_numbers` 同时读 `numbers.json` 与 `冻结数字.json`，detail 口径由“冻结值”改为“注册值”。
+- **feat(cli)**: 顶层只读检查器新增 `scripts/check_numbers.py`、`scripts/check_citations.py`；`lib/index.js` 的 `REQUIRED_SKILL_FILES` 与 `scripts/review_loop/evidence.py` 的 `_READONLY_CHECK_SCRIPTS` 同步，`evidence` 可直接复验。
+- **feat(thresholds)**: `values/thresholds.json` 新增 `traceability.maxUntraceable=0`、`maxKeyConflicts=0`；`citations.maxEmptyBrackets=0`、`maxUncited=0`、`maxOutOfRange=0`、`minDensityPer1000=1.5`、`submissionDate=""`。`common.py` 内置默认值同步。
+
+### 文档与模板
+
+- **docs(skill)**: `SKILL.md` 新增「2.1 写作阶段硬规则（R1–R7）」与「2.2 Phase 4 自检 12 问」，写入数字单一来源、spec→代码→numbers→表→正文→摘要的顺序、`{cite:key}` 工作流、方法声明绑实现、结论阈值、全局账本唯一、承诺必须交付七条；交付清单新增 `results/numbers.json` 与文献表。
+- **test(fixtures)**: `benchmarks/apmcm/fixtures/minimal-ok/2023B` 补 `\cite{ref1}` / `\cite{ref2}`，并把 5%/20%/7%/0.071/15分钟/200/300/8核/6.2分钟补进 `冻结数字.json`；该夹具 `verify_all` 10 项全 PASS、退出码 0，`citations` 密度 3.185/千字，`traceability` 23 个数字 token、0 未溯源、15 个注册键。
+
+### 测试与升级提示
+
+- 全量 `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` **282 tests OK**；新增 `test_citations.py` 11 项、`test_number_trace.py` 12 项。
+- **breaking**: 论文现在必须带文献表与正文引用（`citations` 否则 FAIL），结果数字必须进注册表（`traceability` 否则 FAIL）。旧工作区升级时先补 `results/numbers.json`（或 `求解/**/冻结数字.json`）和文献表；没有注册表时 `traceability` 记 N/A，不伪造通过，但也不阻断。
+- 引用密度阈值对中英文分别按字/词计算；纯英文论文如需单独阈值，可在 `citations.minDensityPer1000` 上按项目覆盖，暂不内置第二套默认值。
+
 ## 0.7.5 (2026-11-25)
 
 本版补齐 0.7.4 暴露的两个口径缺口：英文论文的 AI 味不再"一律 SKIP 后交给 `--soft`"，而是真正判定；`gates.py paper` 与 `verify_all` 对同一交付给出相同退出码。

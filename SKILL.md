@@ -55,15 +55,47 @@ Phase 0 框架 → Phase 1 推导 → Phase 2 逐题编码 → Phase 2.5 独立�
 | Phase 3 | `论文/论文.tex` → `论文/论文.pdf` | `xelatex` 连跑 **2 遍** + `python "$SKILL_ROOT/scripts/check_latex_log.py" 论文.log --expect 0`（`--expect 0` = 允许的 `^!` 错误行数**上限**为 0，不是"日志里找 expect 字样"） |
 | Phase 4 | `审稿/seat-{a,b,c}.json` 三席盲评 + `审稿/修复记录.md` | **任一席加权总分 ≥85 且该席无单维 <70 视为国一档**；**任一席 <70，或任一席 `blockers` 非空，即不通过**（阻断项一票否决，加权分不能抵消）；**席间同维差 >20 分**视为证据冲突，带证据重评，不取平均；机器判定用 `blind_review.py`（见下） |
 
+### 2.1 写作阶段硬规则（R1–R7，Phase 3 必读）
+
+1. **数字只有一个源**：正文、摘要、表格、图注、附录里的每个数字都来自 `results/numbers.json` 或 `求解/**/冻结数字.json`，用 `{{key}}` 占位；正文禁止手打数字（年份、页码、法条号、税率档位除外，且不得冒充结果）。
+2. **顺序不能换**：`spec.yaml → 代码 → numbers.json → 表/图 → 正文 → 摘要`。表必须在正文之前生成；摘要在正文之后写，只能引用正文已出现的 key，摘要出现正文没有的数字 = 失败。
+3. **引用是工作流，不是装饰**：每个事实性 claim 写成 `{cite:key}`；文献表只从被引集合生成；禁止 `[ ]`、`[ , ]`；访问日期不得晚于提交日期；机构名/统计数字所在句必须有 cite。
+4. **方法声明绑实现**：方法段由 `spec.yaml` 渲染——模型类型、估计量、标准误、参数范围、单位、样本量必须与代码一致；写 `estimated` 就必须有 fit 产物；写 `nested logit` 就必须有 nest 参数与 nest 划分；单位必须跟数值一起写（元/万元/亿元/USD bn）。
+5. **结论形容词过阈值**：`robust` 仅当 (区间上界−下界)/点估计 ≤20%；`halves / more than halves` 仅当降幅 ≥50%；`dominates` 仅当两维都不劣且至少一维严格优；`beats` 必须同口径 + MAE/RMSE，不能只给被低基数放大的相对指标；`traceable` 仅当注册表覆盖率 100% 且 G1 通过。
+6. **全局账本唯一**：同一参数只定义一次、一个值、一个单位、一个 baseline；每问开头列出用到的全局 key 与本问新增假设；符号表 100% 覆盖、一符一义；同一 key 不允许在第二处重新定义。
+7. **承诺必须交付**：正文每个“见 §X / 表 N / 图 N / 附录 X”都要解析到真实对象；附录给“脚本 → 产物 → 图表号”映射；承诺过的情景/附表/完整信必须真的存在。
+
+### 2.2 Phase 4 定稿前自检 12 问
+
+1. 全文数字能否 100% 回溯到 `numbers.json`？（G1 / `traceability`）
+2. 摘要里有没有正文没有的数字或结论？（G2，暂人工）
+3. 有没有空引用、未被引文献、晚于提交日的访问日期？（G3 / `citations`）
+4. 每个 `estimated / nested / HAC / exact` 是否与 spec/代码一致？（G4，暂人工）
+5. 每个 `robust / halves / dominates` 是否过阈值？（G5，暂人工）
+6. 同一参数是否在不同问里取了不同值/不同基线？（G6）
+7. 同一符号是否有多义？（G6）
+8. 每个“见 X”是否存在？（G7）
+9. 表 15 式的敏感性区间是否真的来自对应参数扫描，而不是复用 MC 区间？
+10. 承诺的情景/附表/完整信是否真的交付？
+11. 单位是否跟数值一起写（元/万元/亿元/USD bn）？
+12. 公式上标是否在编译后的 PDF 里还在（γ²、R²、P_max）？
+
 **阈值以 `$SKILL_ROOT/values/thresholds.json` 为准**（本表数值与之一致；两者冲突时以该文件为唯一来源）。门禁未过不得进下一阶段；回退只修问题，不重做全新推导。进度维护在 `求解/进度.md`。
 
-**一键跑确定性门禁**（在 `PROJECT_ROOT` 内执行；覆盖编译日志、代码、格式与交叉引用、占位残留、图表、AI 味、数字一致性、跨位置一致性八项）：
+**一键跑确定性门禁**（在 `PROJECT_ROOT` 内执行；覆盖编译日志、代码、格式与交叉引用、占位残留、图表、AI 味、注册值覆盖、数字回溯、引用、跨位置一致性十项）：
 
 ```
 # 产物直接在 PROJECT_ROOT 下（求解/、论文/）——题号只用于报告标注
 python "$SKILL_ROOT/scripts/review_loop/verify_all.py" . --root .
 # 产物在 PROJECT_ROOT/2026A/ 下（多题并行）
 python "$SKILL_ROOT/scripts/review_loop/verify_all.py" 2026A --root .
+```
+
+G1 / G3 也可单独跑（只读，退出码 0 通过 / 1 不通过 / 2 输入错误 / 3 未能验证）：
+
+```
+python "$SKILL_ROOT/scripts/check_numbers.py" 2026A --root .        # G1：全文数字回溯 numbers.json
+python "$SKILL_ROOT/scripts/check_citations.py" 2026A --root . --submission-date 2025-09-30  # G3
 ```
 
 `<题号>` 只负责定位：`--root` 下有同名目录且含 `求解/` 或 `论文/` 就用它；否则只要 `--root` 本身是工作区就用它；两处都不是才报"工作区不存在"。`--json` 出机器可读报告；`--soft figures` 把 `figures` 的失败降级为 WARN、其 SKIP/N/A 也不再阻断；`--allow-missing compile` 显式豁免某一项（默认只豁免 `compile`，因为没有 TeX 时编译不出 PDF 是环境事实，论文侧由 `论文.pdf` 是否存在单独兜底）。
@@ -73,6 +105,10 @@ python "$SKILL_ROOT/scripts/review_loop/verify_all.py" 2026A --root .
 > ⚠️ `placeholder` 是专门防"模板示例没改就交"的：模板自带的示例正文里有 12.3%、82.1% 这类**编造数字**，`format` 的"摘要含数值"会被它们骗过，`placeholder` 不会。命中时逐条报出文件与原因，按提示把示例段整段替换为真实结果。
 
 > ⚠️ `consistency` 防的是"数字都对、但两处不是同一个数"：① `full/fully/100%/全部/完全` 与 0–95% 的百分数同句（把 50.07% 说成 full electrification）；② `from A to B (C, P%)` 的端点、差值、降幅不闭合（改了 A 忘了 C）；③ 表格/引文上方 `% frozen-source: <path> sha256:<64hex>` 与源文件哈希不一致（表还是旧副本）；④ `quote` 块含 ≥3 个数字却没声明溯源（手抄引文与生成文件分叉）；⑤ `letter_claims.csv` / `表18_信函数字核对.csv` 的"信中数字"与冻结键取值不符；⑥ 含 ≥12 个数字的表格必须声明来源——可溯源写 `frozen-source: <path> sha256:<hex>`，手填写 `frozen-source: manual`，两者都没有即 FAIL（重算后最容易忘的就是表）。溯源码用 `python "$SKILL_ROOT/scripts/review_loop/freeze_stamp.py" 求解/问题2/结果/表5_十年预测.csv` 生成，粘在 `\begin{table}` / `\begin{quote}` 上一行；能整段嵌入生成文件的，优先 `\lstinputlisting` 而不是手抄。
+
+> ⚠️ `traceability` 是 G1 的硬闸：正文、摘要、表、图注、附录里每个数字 token 都必须能回溯到 `results/numbers.json` 或 `求解/**/冻结数字.json`；同一个 key 在不同注册表里取不同值即 FAIL。白名单只放年份、章节/图表/公式号、`第N步`、页码等结构性数字，**结果、参数、百分比、区间端点都不放**。`0` 不能靠四舍五入匹配 `0.064`——整数 token 不匹配小数注册值。
+
+> ⚠️ `citations` 是 G3 的硬闸：空括号 `[ ]` / `[ , ]` = 0；未被正文引用的文献 = 0；`[n]` 越界 = 0；每千字（中文按字、英文按词）引用密度 ≥ `citations.minDensityPer1000`（默认 1.5）；文献访问日期不得晚于提交日期。提交日期用 `--submission-date`、`ULTRAMATH_SUBMISSION_DATE` 或 `values/thresholds.json` 的 `citations.submissionDate` 指定；有访问日期但没给提交日期记 SKIP，**不是通过**。正文过短（<200 字/词）时密度不判定，但空括号/未引文献/越界仍然照查。
 
 **退出码**：`0` 全过 / `3` 无失败、无缺失，但有检查项**未能验证**（`unverified`：缺依赖如 Pillow，或正文过短无法评估的 `ai_taste`）/ `1` 其余不通过（有 FAIL/ERROR，或 `missing`：交付清单里的必备产物缺失）/ `2` 参数或工作区错误。**`3` 不是通过**——必须人工复核、补齐依赖或确认"不适用"后用 `--soft <检查项>` 显式降级再重跑，CI 里不得把 3 并进成功。`gates.py paper` 同样接受 `--soft <检查项>`，与 `verify_all` 同口径。
 
@@ -146,8 +182,8 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 - **可复现**：随机种子固定 `seed=42`——优先局部生成器 `rng = np.random.default_rng(42)` 并把 `rng` 传给下游（模型库 M11：不污染全局状态）；依赖全局随机状态的库再补 `np.random.seed(42)` / `torch.manual_seed(42)`。脚本 + 数据 + 参数齐全，他人可重跑。
 - **图表**：优先 matplotlib（禁 seaborn/jet/rainbow）；环境缺 matplotlib 时允许 PIL/其它渲染器等价实现，但必须满足同一条 DPI **≥300**（`figures.minDpi`）与配色约束，并在 `运行说明.md` 声明渲染器。图内禁 `set_title()`（图题交给 `\caption`，避免双重标题）；`annotate`/`text` 标注关键数值允许，标题性文字禁止。
 - **排版**：禁 `\tableofcontents`、`\newpage`、`\pagebreak`；交叉引用统一 `\cref{}`；表格用 booktabs 三线表。
-- **数字一致**：摘要/正文/结论/表格中的关键数字必须与 `求解/冻结数字.json` **完全一致**（`numbers.maxMismatch=0`）。
-- **学术诚信**：不得编造文献、数据、实验结果；未读过的不引用，未跑出的不写；LLM 产出必须经本地验证才可采用。
+- **数字一致**：摘要/正文/结论/表格中的关键数字必须与 `results/numbers.json` 或 `求解/**/冻结数字.json` **完全一致**；同 key 不允许出现第二个值（`traceability.maxUntraceable=0`、`traceability.maxKeyConflicts=0`），旧的“注册值覆盖率”`numbers.maxMismatch` 仍然保留。
+- **学术诚信**：不得编造文献、数据、实验结果；未读过的不引用，未跑出的不写；每个事实性 claim 必须有 `{cite:key}`，文献表只从被引集合生成，空括号/未引文献/越界 `[n]` 均为 0（`citations`）；LLM 产出必须经本地验证才可采用。
 - 产出目录：输入只读，`求解/`、`论文/`、`审稿/` 可写；不写 `SKILL_ROOT`。
 
 ## 5. 交付清单
@@ -155,7 +191,8 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 - [ ] `求解/模型推导/框架设计.md` + 每问 `问题X_数学推导.md`
 - [ ] `求解/问题X/问题X_求解.py`（可运行）、`结果/*.csv`、`图片/*.png`（DPI≥300）
 - [ ] `求解/运行说明.md`（环境、依赖安装、执行顺序、随机种子、渲染器声明）与依赖清单 `求解/requirements.txt`（或工作区根的 `environment.yml` / `pyproject.toml`）——工程师产出；bench 的可复现性门禁查这两样
-- [ ] `求解/冻结数字.json`（论文引用数字的唯一来源）
+- [ ] `results/numbers.json`（或 `求解/**/冻结数字.json`，论文引用数字的唯一来源；G1）
+- [ ] 文献表（`.bib` / `results/bibliography.json` / `\begin{thebibliography}` 任一种；G3）
 - [ ] `求解/verifier-report.md`（独立验算报告，含一行 `分歧率：x%`；SUSPECT 档附仲裁结论——`verifier` 门的必查产物）
 - [ ] `求解/进度.md`（各阶段完成情况与回退记录；门禁不查，缺了就说不清做到哪一步）
 - [ ] `论文/论文.tex`、`论文/论文.pdf`、`论文/论文.log`（0 处 `!` 错误）——**无 TeX 时降级为** `.tex` + 编译命令 + 在 `运行说明.md` 声明"未编译"

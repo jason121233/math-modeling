@@ -44,9 +44,10 @@ PAPER_BODY = (
     "\\begin{document}\n"
     "\\begin{abstract}\n针对问题一建立规划模型，最优目标值 0.8051，误差 3.2\\%。\n\\end{abstract}\n"
     "\\section{核心公式汇总与建模思路回顾}\n"
-    "最优目标值 0.8051，误差 3.2\\%。\n"
+    "最优目标值 0.8051\\cite{ref-a}，误差 3.2\\%\\cite{ref-b}。\n"
     + _filler()
-    + "\n\\end{document}\n"
+    + "\n\\begin{thebibliography}{9}\n\\bibitem{ref-a}\n\\bibitem{ref-b}\n\\end{thebibliography}\n"
+    + "\\end{document}\n"
 )
 
 
@@ -218,8 +219,9 @@ class PaperGateTests(unittest.TestCase):
         (paper / "论文.tex").write_text(
             "\\documentclass{article}\n\\begin{document}\n"
             "\\begin{abstract}We obtain an objective of 0.8051 with an error of 3.2\\%.\\end{abstract}\n"
-            "\\section{核心公式汇总}\nThe objective is 0.8051 and the error is 3.2\\%.\n"
+            "\\section{核心公式汇总}\nThe objective is 0.8051\\cite{ref-a} and the error is 3.2\\%.\n"
             + "All computations were repeated on a second machine and the tables were regenerated.\n" * 8
+            + "\\begin{thebibliography}{9}\n\\bibitem{ref-a}\n\\end{thebibliography}\n"
             + "\\end{document}\n",
             encoding="utf-8",
         )

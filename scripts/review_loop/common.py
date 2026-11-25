@@ -42,6 +42,14 @@ BUILTIN_THRESHOLDS: dict[str, Any] = {
     "figures": {"minAvgScore": 80, "minDpi": 300},
     "aiTaste": {"minAvgScore": 80},
     "numbers": {"maxMismatch": 0},
+    "traceability": {"maxUntraceable": 0, "maxKeyConflicts": 0},
+    "citations": {
+        "maxEmptyBrackets": 0,
+        "maxUncited": 0,
+        "maxOutOfRange": 0,
+        "minDensityPer1000": 1.5,
+        "submissionDate": "",
+    },
     "consistency": {
         "absoluteMaxPercent": 95,
         "arithmeticTolerancePct": 0.5,

@@ -1,6 +1,6 @@
 {
   "$comment": "UltraMath 阈值唯一来源。persona/SKILL.md/scripts 只引用此处，冲突以此为准。",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "verify": {
     "passBelow": 0.1,
     "failAbove": 0.3,
@@ -29,7 +29,20 @@
   },
   "numbers": {
     "maxMismatch": 0,
-    "note": "摘要/正文/结论/表格中的关键数字必须与 冻结数字.json 完全一致"
+    "note": "注册表（numbers.json / 冻结数字.json）里的每个值都必须出现在论文里；论文里的每个数字是否可回溯由 traceability 检查"
+  },
+  "traceability": {
+    "maxUntraceable": 0,
+    "maxKeyConflicts": 0,
+    "note": "G1：全文数字 token 必须能回溯到 numbers.json / 冻结数字.json；同一 key 在不同注册表里不得取不同值；正文 {{key}} 必须能在注册表解析。白名单只放年份、章节/图表/公式号、第N步、页码等结构性数字"
+  },
+  "citations": {
+    "maxEmptyBrackets": 0,
+    "maxUncited": 0,
+    "maxOutOfRange": 0,
+    "minDensityPer1000": 1.5,
+    "submissionDate": "",
+    "note": "G3：空括号 [ ] / [ , ] 为 0；未被正文引用的文献为 0；数字引用 [n] 不得越界；每千字（中文按字、英文按词）引用数 ≥ minDensityPer1000；文献访问日期不得晚于 submissionDate（留空则读环境变量 ULTRAMATH_SUBMISSION_DATE；有访问日期但没给提交日期记 SKIP）"
   },
   "consistency": {
     "absoluteMaxPercent": 95,

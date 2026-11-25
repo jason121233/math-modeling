@@ -153,7 +153,8 @@ PROJECT_ROOT/
 | Phase 3 编译 | 日志 | `xelatex` 连跑 2 遍；`check_latex_log.py` 退出码 0（`!` 错误行 0） |
 | Phase 3 图表 | 规范分 | 平均分 ≥ 80；图片 DPI ≥ 300 |
 | Phase 3 文风 | AI 味 | 平均分 ≥ 80；**中英文均判定**（中文词表 / 英文规则按正文主导语言自动切换，`--language` 可强制），正文不足下限才 SKIP |
-| 数字一致性 | 不一致数 | 摘要/正文/结论/表格与冻结数字不一致 = 0；跨位置（区间算术、表格/引文溯源）自洽 |
+| 数字单一来源（G1） | 未溯源数 / 同 key 冲突 | 全文数字 token 必须回溯到 `results/numbers.json` 或 `求解/**/冻结数字.json`，未溯源 = 0、同 key 不同值 = 0；`0` 不得靠四舍五入匹配 `0.064` |
+| 引用（G3） | 空括号 / 未引 / 越界 / 密度 | 空括号 = 0、未引文献 = 0、`[n]` 越界 = 0；密度 ≥1.5/千字；访问日期不得晚于提交日期（未给提交日期记 SKIP，不冒充通过） |
 | Phase 4 审稿 | 评分 | 3 席评审；任一席 ≥ 85 且该席无单维 < 70 为国一档；任一席 < 70 或任一席有阻断项即不通过；同维席间分差 > 20 触发复核 |
 
 门禁是命令行的、可复现的；不是"审稿人觉得还行"。
@@ -161,8 +162,10 @@ PROJECT_ROOT/
 确定性门禁一条命令跑完，判分交给脚本而不是感觉：
 
 ```bash
-# 八项门禁（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 数字一致性 / 跨位置一致性）
+# 十项门禁（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 引用 / 跨位置一致性）
 python "$SKILL_ROOT/scripts/review_loop/verify_all.py" 2026A --root . --json
+# 有访问日期时显式给提交日期（否则 citations 记 SKIP）
+python "$SKILL_ROOT/scripts/review_loop/verify_all.py" 2026A --root . --submission-date 2025-09-30
 
 # 三席盲评（读 审稿/seat-{a,b,c}.json，校验权重与证据，算加权分）
 python "$SKILL_ROOT/scripts/review_loop/blind_review.py" . --require-award

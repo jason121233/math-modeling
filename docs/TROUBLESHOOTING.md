@@ -296,13 +296,13 @@ python scripts/review_loop/verify_all.py 2026A --root .
 
 技能树里同理：`$SKILL_ROOT/scripts/review_loop/freeze_stamp.py`。
 
-## 19. 产物明明在，`verify_all.py` 却八项全报"缺产物"
+## 19. 产物明明在，`verify_all.py` 却多项全报"缺产物"
 
 **现象**：`verify_all.py 2026A --root .`（或任一 `gates.py` 子命令）里 `format` / `placeholder` / `ai_taste` / `numbers` / `consistency` 全是 `N/A`、`missing` 非空，退出码 1；但 `求解/` 与 `论文/` 明明存在。
 
-**原因**：工作区解析规则是"带 `求解/` 或 `论文/` 标记的目录优先"——先看 `<root>/<题号>/`，再看 `<root>` 本身，两处都没有标记时才退回 `<root>/<题号>/`。`PROJECT_ROOT/2026A/` 里只放了赛题 PDF、产物写在 `PROJECT_ROOT/求解/` 的布局，`0.7.3` 及以前会钻进 `2026A/` 把八项全判缺失；`0.7.4` 已修正。若仍出现，说明产物既不在 `<root>/<题号>/求解/` 也不在 `<root>/求解/`。
+**原因**：工作区解析规则是"带 `求解/` 或 `论文/` 标记的目录优先"——先看 `<root>/<题号>/`，再看 `<root>` 本身，两处都没有标记时才退回 `<root>/<题号>/`。`PROJECT_ROOT/2026A/` 里只放了赛题 PDF、产物写在 `PROJECT_ROOT/求解/` 的布局，`0.7.3` 及以前会钻进 `2026A/` 把全部检查项判缺失；`0.7.4` 已修正。若仍出现，说明产物既不在 `<root>/<题号>/求解/` 也不在 `<root>/求解/`。
 
-**修复**：把 `--root` 指到真正的项目根（`--root .` 时当前目录就是 `PROJECT_ROOT`），或把产物移到 `<root>/<题号>/求解/`、`<root>/<题号>/论文/`。工作区确实不存在时会直接报 `工作区不存在: …`（退出码 2），而不是八项 `missing`。
+**修复**：把 `--root` 指到真正的项目根（`--root .` 时当前目录就是 `PROJECT_ROOT`），或把产物移到 `<root>/<题号>/求解/`、`<root>/<题号>/论文/`。工作区确实不存在时会直接报 `工作区不存在: …`（退出码 2），而不是一串 `missing`。
 
 ## 20. 明明调了阈值，判定却像没生效（输出带 `threshold_warnings`）
 

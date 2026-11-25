@@ -1,0 +1,185 @@
+# -*- coding: utf-8 -*-
+"""G3 引用闸门测试。"""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import support  # noqa: E402
+
+sys.path.insert(0, str(support.SCRIPTS_DIR))
+from review_loop.citations import check_citations  # noqa: E402
+
+_FILLER = (
+    "本文对充电需求与选址问题进行建模，先核对单位与数据口径，再比较不同情景下的结果。"
+    "模型输入来自赛题附件，输出写入结果文件，正文只复述注册表中的数值。"
+    "预测阶段采用树模型，优化阶段采用混合整数规划，两个阶段共享同一套网格与时段定义。"
+)
+
+
+def _paper_body(cites: str = r"\cite{ref1}\cite{ref2}", extra: str = "", bib: str | None = None) -> str:
+    """构造一篇正文足够长、带引用的论文；bib=None 用默认文献表，bib="" 表示不放文献表。"""
+    if bib is None:
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\end{thebibliography}\n"
+        )
+    return (
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "\\begin{abstract}\n"
+        f"本文研究充电需求与选址问题{cites}，误差为 0.064。\n"
+        "\\end{abstract}\n"
+        "\\section{模型建立与求解}\n"
+        + _FILLER * 5
+        + extra
+        + "\n"
+        + bib
+        + "\\end{document}\n"
+    )
+
+
+class CitationGateTests(unittest.TestCase):
+    def _check(self, tmp: str, body: str, **kwargs):
+        workspace = Path(tmp)
+        paper = workspace / "论文"
+        paper.mkdir(parents=True, exist_ok=True)
+        (paper / "论文.tex").write_text(body, encoding="utf-8", newline="\n")
+        return check_citations(workspace, paper, **kwargs)
+
+    def test_good_paper_passes(self) -> None:
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper_body(), submission_date="2025-09-30")
+        self.assertEqual(result["status"], "PASS", result)
+        self.assertEqual(result["empty_brackets"], 0)
+        self.assertEqual(result["bibliography_entries"], 2)
+
+    def test_empty_bracket_fails(self) -> None:
+        body = _paper_body().replace("输出写入结果文件", "输出写入结果文件 [ ]")
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, body)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("空括号", result["detail"])
+
+    def test_uncited_reference_fails(self) -> None:
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper_body(cites=r"\cite{ref1}"))
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("未被引用", result["detail"])
+
+    def test_numeric_citation_out_of_range_fails(self) -> None:
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022.\n"
+            "\\end{thebibliography}\n"
+        )
+        body = _paper_body(cites="", bib=bib, extra="\n文献 [9] 给出了相关结论。\n")
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, body)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("越界", result["detail"])
+
+    def test_access_date_later_than_submission_fails(self) -> None:
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J/OL]. 2022. "
+            "\\url{https://example.com/a}, accessed 2026-11-25.\n"
+            "\\end{thebibliography}\n"
+        )
+        with support.temp_dir() as tmp:
+            result = self._check(
+                tmp, _paper_body(cites=r"\cite{ref1}", bib=bib), submission_date="2025-09-30"
+            )
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("访问日期晚于提交日期", result["detail"])
+
+    def test_access_date_without_submission_is_skip(self) -> None:
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J/OL]. 2022. "
+            "\\url{https://example.com/a}, accessed 2026-11-25.\n"
+            "\\end{thebibliography}\n"
+        )
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper_body(cites=r"\cite{ref1}", bib=bib))
+        self.assertEqual(result["status"], "SKIP", result)
+        self.assertIn("未提供提交日期", result["detail"])
+
+    def test_no_bibliography_fails(self) -> None:
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper_body(bib=""))
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("没有文献表", result["detail"])
+
+    def test_low_density_fails(self) -> None:
+        long_body = _paper_body(
+            cites=r"\cite{ref1}",
+            bib=(
+                "\\begin{thebibliography}{9}\n"
+                "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022.\n"
+                "\\end{thebibliography}\n"
+            ),
+            extra="\n" + _FILLER * 12,
+        )
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, long_body)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("引用密度", result["detail"])
+
+    def test_bib_file_and_bibliography_command(self) -> None:
+        with support.temp_dir() as tmp:
+            workspace = Path(tmp)
+            paper = workspace / "论文"
+            paper.mkdir(parents=True, exist_ok=True)
+            (paper / "refs.bib").write_text(
+                "@article{ref1, author={Zhang, S.}, title={Charging site planning}, year={2022}}\n"
+                "@article{ref2, author={Chen, L.}, title={Demand forecasting}, year={2021}}\n",
+                encoding="utf-8",
+            )
+            body = _paper_body(bib="\\bibliography{refs}\n")
+            result = self._check(tmp, body)
+        self.assertEqual(result["status"], "PASS", result)
+        self.assertEqual(result["bibliography_entries"], 2)
+
+    def test_bibliography_json(self) -> None:
+        with support.temp_dir() as tmp:
+            workspace = Path(tmp)
+            results = workspace / "求解" / "results"
+            results.mkdir(parents=True)
+            (results / "bibliography.json").write_text(
+                json.dumps(
+                    {
+                        "entries": [
+                            {"key": "ref1", "title": "Charging site planning", "year": 2022},
+                            {"key": "ref2", "title": "Demand forecasting", "year": 2021},
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            result = self._check(tmp, _paper_body(bib=""))
+        self.assertEqual(result["status"], "PASS", result)
+        self.assertEqual(result["bibliography_entries"], 2)
+
+    def test_numeric_citation_maps_to_entry(self) -> None:
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\end{thebibliography}\n"
+        )
+        body = _paper_body(cites="", bib=bib, extra="\n已有研究 [1,2] 给出该结论。\n")
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, body)
+        self.assertEqual(result["status"], "PASS", result)
+
+
+if __name__ == "__main__":
+    unittest.main()

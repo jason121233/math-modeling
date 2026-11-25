@@ -56,6 +56,8 @@ from review_loop.common import (  # noqa: E402
     threshold_source,
 )
 from review_loop.consistency import check_consistency  # noqa: E402
+from review_loop.citations import check_citations  # noqa: E402
+from review_loop.number_trace import check_traceability  # noqa: E402
 
 setup_stdio()
 
@@ -72,7 +74,18 @@ _FAILED_STATUSES = {"FAIL", "ERROR"}
 # 其它项（format/ai_taste/numbers/code/figures）缺产物一律记 missing 阻断。
 _DEFAULT_ALLOWED_MISSING = frozenset({"compile"})
 
-_CHECK_IDS = ("compile", "code", "format", "placeholder", "figures", "ai_taste", "numbers", "consistency")
+_CHECK_IDS = (
+    "compile",
+    "code",
+    "format",
+    "placeholder",
+    "figures",
+    "ai_taste",
+    "numbers",
+    "traceability",
+    "citations",
+    "consistency",
+)
 
 # 模板自带的示例正文与占位标记。只匹配"渲染出来"的文字——注释已被
 # strip_tex_comments 剥掉，所以模板里保留的讲解注释不会误报。
@@ -127,7 +140,7 @@ def resolve_workspace(root: Path, problem: str) -> Path:
 
     判定顺序:带工作区标记(``求解/`` 或 ``论文/``)的目录优先。旧版只看
     ``root/<problem>`` 这个同名目录存不存在——``PROJECT_ROOT/2026A/`` 里只放了赛题
-    PDF、产物写在 ``PROJECT_ROOT/求解/`` 时会钻进 ``2026A/``,八项全报"缺产物"。
+    PDF、产物写在 ``PROJECT_ROOT/求解/`` 时会钻进 ``2026A/``,全部检查项报"缺产物"。
     两处都没有标记时,题号目录若存在仍返回它,让后续检查逐项报"缺产物",
     而不是报"工作区不存在"(刚建好的空题号目录正是这种情况)。
     """
@@ -699,9 +712,14 @@ def check_numbers(
         return {"id": "numbers", "status": "N/A", "detail": "无 论文.tex"}
     solve_dir = problem_dir / "求解"
     search_root = solve_dir if solve_dir.is_dir() else problem_dir
-    frozen_files = sorted(search_root.rglob("冻结数字.json"))
+    # 新结构 results/numbers.json 与旧结构 求解/**/冻结数字.json 都认；
+    # 两种同时存在时都读，具体冲突由 traceability 检查负责。
+    frozen_files = sorted(
+        [path for path in search_root.rglob("numbers.json") if path.is_file()]
+        + [path for path in search_root.rglob("冻结数字.json") if path.is_file()]
+    )
     if not frozen_files:
-        return {"id": "numbers", "status": "N/A", "detail": "无 冻结数字.json"}
+        return {"id": "numbers", "status": "N/A", "detail": "无 numbers.json 或 冻结数字.json"}
 
     frozen: list[float] = []
     for frozen_file in frozen_files:
@@ -721,7 +739,7 @@ def check_numbers(
     missing = [value for value in unique_values if not _number_matches(value, literals)]
     maximum = int(get_threshold(thresholds, "numbers", "maxMismatch", 0))
     status = "PASS" if len(missing) <= maximum else "FAIL"
-    detail = f"冻结值 {len(unique_values)} 个,论文缺失 {len(missing)} 个(上限 {maximum})"
+    detail = f"注册值 {len(unique_values)} 个,论文缺失 {len(missing)} 个(上限 {maximum})"
     if missing:
         detail += ";缺: " + ", ".join(f"{value:g}" for value in missing[:5])
         if len(missing) > 5:
@@ -802,6 +820,7 @@ def verify_all(
     scripts_dir: Path | str | None = None,
     thresholds: dict[str, Any] | None = None,
     thresholds_path: Path | str | None = None,
+    submission_date: str | None = None,
 ) -> dict[str, Any]:
     """汇总八类检查为机器可读结果。"""
     workspace = resolve_workspace(root, problem)
@@ -817,6 +836,8 @@ def verify_all(
         check_figures(resolved_scripts, solve_dir, resolved_thresholds),
         check_ai_taste(resolved_scripts, paper_dir, resolved_thresholds),
         check_numbers(workspace, paper_dir, resolved_thresholds),
+        check_traceability(workspace, paper_dir, resolved_thresholds),
+        check_citations(workspace, paper_dir, resolved_thresholds, submission_date),
         check_consistency(paper_dir, resolved_thresholds, workspace),
     ]
     report = summarize_checks(checks, soft, allow_missing)
@@ -884,6 +905,11 @@ def _build_parser() -> argparse.ArgumentParser:
         + ", ".join(_CHECK_IDS),
     )
     parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
+    parser.add_argument(
+        "--submission-date",
+        default=None,
+        help="论文提交日期 YYYY-MM-DD（G3 访问日期上限；默认读 thresholds/env）",
+    )
     parser.add_argument("--json", action="store_true", help="输出 JSON(默认行为,保留此开关兼容调用方)")
     return parser
 
@@ -914,6 +940,7 @@ def main() -> None:
             allow_missing=allow_missing,
             scripts_dir=args.scripts_dir,
             thresholds_path=args.thresholds,
+            submission_date=args.submission_date,
         )
     except ValueError as error:
         print_json({"error": str(error), "all_pass": False})

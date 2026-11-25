@@ -425,7 +425,10 @@ class WorkspaceResolutionTests(unittest.TestCase):
             report = verify_all.verify_all(project, "2026B")
             self.assertEqual(
                 report["missing"],
-                ["ai_taste", "code", "consistency", "figures", "format", "numbers", "placeholder"],
+                [
+                    "ai_taste", "citations", "code", "consistency", "figures", "format",
+                    "numbers", "placeholder", "traceability",
+                ],
             )
             self.assertEqual(verify_all.exit_code_for(report), 1)
 

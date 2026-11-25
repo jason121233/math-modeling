@@ -17,7 +17,7 @@ v0.7.0 起门禁逻辑**内联**在本文件（不再执行仓库里不存在的
 - verifier：``求解/verifier-report.md`` 非空，且报告里的"分歧率"按 ``thresholds.verify``
   判定——< passBelow PASS；passBelow~failAbove 为 SUSPECT，**必须出现仲裁结论**；
   > failAbove FAIL（回退 Phase 2）。报告里找不到"分歧率: x%"只记 WARN（不阻断）；
-- paper：编译产物存在 + ``verify_all`` 八项里的论文侧全部通过。编译产物缺失（无 TeX）与
+- paper：编译产物存在 + ``verify_all`` 十项里的论文侧全部通过。编译产物缺失（无 TeX）与
   上游产物（``code``/``figures``）允许 N/A；``format``/``placeholder``/``ai_taste``/
   ``numbers``/``consistency`` 缺产物即失败——论文本身没写完不能算过。
 

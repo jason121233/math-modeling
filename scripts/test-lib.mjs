@@ -62,6 +62,8 @@ const REVIEW_LOOP_FIXTURE = [
   "__init__.py",
   "common.py",
   "consistency.py",
+  "citations.py",
+  "number_trace.py",
   "schema.py",
   "verify_all.py",
   "gates.py",
@@ -84,6 +86,8 @@ function makeSource(root, overrides = {}) {
     "scripts/check_latex_log.py": "print('ok')\n",
     "scripts/check_figures.py": "print('ok')\n",
     "scripts/check_ai_taste.py": "print('ok')\n",
+    "scripts/check_citations.py": "print('ok')\n",
+    "scripts/check_numbers.py": "print('ok')\n",
     // 不在 SCRIPT_ENTRY_RE 内的脚本不应随技能同步。
     "scripts/calibrate.py": "print('calibrate')\n",
     "scripts/review_loop/findings_schema.json": '{"type":"array"}\n',

@@ -1,0 +1,519 @@
+"""G1 数字闸门：全文数字必须能回溯到 numbers.json / 冻结数字.json。
+
+只读。与旧 ``numbers`` 检查的分工：
+
+* ``numbers``：注册表里的每个值都要在论文里出现（旧口径，防止"数字没写进正文"）；
+* ``traceability``（本模块）：论文里的每个数字都要能在注册表里找到，
+  且同一个 key 不得在不同注册表里取不同值。这是诊断文档里的 G1。
+
+白名单只放过结构性数字（年份、章节/图表/公式号、``第N步``、页码等）；
+结果数字、参数、百分比、区间端点都必须进注册表。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .common import (
+    EXIT_FAIL,
+    EXIT_INPUT,
+    EXIT_OK,
+    collect_tex_files,
+    get_threshold,
+    load_thresholds,
+    print_json,
+    read_text,
+    setup_stdio,
+    strip_tex_code_blocks,
+    strip_tex_comments,
+    strip_tex_non_content,
+)
+
+_VALUE_KEYS = ("值", "value", "数值", "结果")
+_UNIT_KEYS = ("单位", "unit")
+_SOURCE_KEYS = ("来源", "source", "文件", "file")
+_META_KEYS = frozenset(
+    {
+        "digits", "decimals", "precision", "sig", "sig_figs", "significant", "round", "rounding",
+        "id", "index", "idx", "no", "num", "order", "rank", "version", "rev", "iteration", "seed",
+        "行号", "序号", "编号", "精度", "小数位", "小数位数", "有效数字", "有效位", "轮次", "版本", "随机种子",
+    }
+)
+_REGISTRY_NAMES = ("numbers.json", "冻结数字.json")
+
+_NUMBER_RE = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+_PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+_PAPER_SCI_TEX_RE = re.compile(
+    r"(?<![\w.])([-+]?\d+(?:\.\d+)?)\s*(?:\\times|\\cdot|\*)\s*10\s*\^\s*\{?\s*([-+]?\d+)\s*\}?"
+)
+_PAPER_SCI_E_RE = re.compile(r"(?<![\w.])([-+]?\d+(?:\.\d+)?)[eE]([-+]?\d+)(?![\w.])")
+_PAPER_PERCENT_RE = re.compile(r"[-+]?\d+(?:\.\d+)?\s*(?:\\%|[%％])")
+_PAPER_PLAIN_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
+_NUM_BRACKET_RE = re.compile(r"\[\s*\d+(?:\s*[-,–]\s*\d+)*\s*\]")
+
+_BIB_ENV_RE = re.compile(r"\\begin\{thebibliography\}\s*(?:\{[^{}]*\})?(.*?)\\end\{thebibliography\}", re.S)
+_MATH_ENV_RE = re.compile(
+    r"\\begin{(equation|align|alignat|gather|multline|eqnarray|split|array|matrix|"
+    r"pmatrix|bmatrix|vmatrix|Vmatrix|smallmatrix)\*?}.*?\\end{\1\*?}",
+    re.S,
+)
+_DISPLAY_MATH_RE = re.compile(r"\\\[.*?\\\]", re.S)
+_INLINE_MATH_RE = re.compile(r"\\\(.*?\\\)", re.S)
+_DOLLAR_MATH_RE = re.compile(r"\$\$.*?\$\$|\$[^$]*\$", re.S)
+_VERB_RE = re.compile(r"\\verb\*?([^A-Za-z0-9*])(.*?)\1", re.S)
+_STRUCT_CMD_RE = re.compile(
+    r"\\(?:section|subsection|subsubsection|paragraph|subparagraph|caption|title|author|date|"
+    r"thanks|begin|end|item|label|ref|cref|Cref|eqref|autoref|pageref|includegraphics|"
+    r"vspace|hspace|setlength|addtolength|fontsize|rule|texttt|url|href)\*?"
+    r"(?:\s*\[[^\]]*\])?(?:\s*\{[^{}]*\})?"
+)
+_URL_RE = re.compile(r"https?://\S+|doi:\s*\S+", re.I)
+_PATH_RE = re.compile(r"(?:^|[\s(])(?:求解|论文|审稿|results|data|scripts)/[^\s，。；、）)]+")
+_YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+_STRUCT_BEFORE_RE = re.compile(
+    r"(?:第|问题|表|图|式|公式|方程|附录|算法|定理|假设|定义|引理|步骤|阶段|章|节|部分|页|保留)\s*[（(]?\s*$"
+)
+_STRUCT_AFTER_RE = re.compile(
+    r"^\s*(?:章|节|部分|步|问|阶段|次|类|种|条|项|页|列|行|位小数|折|个\s*(?:问题|阶段|步骤|变量))"
+)
+_DECIMAL_PLACES_RE = re.compile(r"^\s*位\s*(?:小数|有效数字|有效位)")
+
+
+@dataclass
+class NumberEntry:
+    key: str
+    value: float
+    unit: str
+    source: str
+    file: str
+    ordinal: int = 0
+
+
+@dataclass
+class NumberToken:
+    value: float
+    decimals: int
+    is_percent: bool
+    start: int
+    end: int
+    context: str = ""
+
+
+@dataclass
+class Registry:
+    entries: list[NumberEntry] = field(default_factory=list)
+    aliases: dict[str, list[NumberEntry]] = field(default_factory=dict)
+    conflicts: list[dict[str, Any]] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+
+
+def _is_scalar(value: Any) -> bool:
+    if isinstance(value, bool) or value is None:
+        return False
+    return isinstance(value, (int, float, str))
+
+
+def _parse_scalar(value: Any) -> float | None:
+    """把 int/float/带单位的字符串解析成有限浮点数。"""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    else:
+        text = str(value).strip().replace(",", "").replace("，", "")
+        match = _NUMBER_RE.search(text)
+        if match is None:
+            return None
+        try:
+            number = float(match.group(0))
+        except ValueError:
+            return None
+    if not math.isfinite(number):
+        return None
+    return number
+
+
+def _unit_of(node: dict[str, Any]) -> str:
+    for key in _UNIT_KEYS:
+        value = node.get(key)
+        if isinstance(value, str):
+            return value.strip()
+    return ""
+
+
+def _source_of(node: dict[str, Any]) -> str:
+    for key in _SOURCE_KEYS:
+        value = node.get(key)
+        if isinstance(value, str):
+            return value.strip()
+    return ""
+
+
+def _registry_files(workspace: Path) -> list[Path]:
+    roots = [
+        workspace / "results" / "numbers.json",
+        workspace / "numbers.json",
+        workspace / "求解" / "numbers.json",
+        workspace / "论文" / "results" / "numbers.json",
+        workspace / "论文" / "numbers.json",
+    ]
+    files: list[Path] = [path for path in roots if path.is_file()]
+    for name in _REGISTRY_NAMES:
+        for path in sorted(workspace.rglob(name)):
+            if path.is_file() and path not in files:
+                # 跳过依赖/缓存目录
+                if any(part in {"node_modules", ".git", "__pycache__", ".venv", "venv"} for part in path.parts):
+                    continue
+                files.append(path)
+    return files
+
+
+def _flatten(
+    node: Any,
+    path: list[str],
+    file: str,
+    out: list[NumberEntry],
+    aliases: dict[str, list[NumberEntry]],
+) -> None:
+    if isinstance(node, bool) or node is None:
+        return
+    if isinstance(node, (int, float, str)):
+        number = _parse_scalar(node)
+        if number is None:
+            return
+        key = ".".join(part for part in path if part) or "值"
+        entry = NumberEntry(key=key, value=number, unit="", source="", file=file)
+        out.append(entry)
+        aliases.setdefault(path[-1] if path else key, []).append(entry)
+        return
+    if isinstance(node, list):
+        for index, child in enumerate(node):
+            _flatten(child, [*path, str(index)], file, out, aliases)
+        return
+    if not isinstance(node, dict):
+        return
+
+    value_key = None
+    for candidate in _VALUE_KEYS:
+        if candidate in node and _is_scalar(node[candidate]):
+            value_key = candidate
+            break
+    if value_key is not None:
+        number = _parse_scalar(node[value_key])
+        if number is None:
+            return
+        key = ".".join(part for part in path if part) or value_key
+        entry = NumberEntry(
+            key=key,
+            value=number,
+            unit=_unit_of(node),
+            source=_source_of(node),
+            file=file,
+        )
+        out.append(entry)
+        aliases.setdefault(path[-1] if path else key, []).append(entry)
+        return
+
+    for child_key, child in node.items():
+        if str(child_key).strip().lower() in _META_KEYS:
+            continue
+        _flatten(child, [*path, str(child_key)], file, out, aliases)
+
+
+def load_registry(workspace: Path) -> Registry:
+    registry = Registry()
+    for path in _registry_files(workspace):
+        registry.files.append(str(path))
+        try:
+            payload = json.loads(read_text(path))
+        except (OSError, ValueError) as error:
+            registry.conflicts.append(
+                {"key": "", "values": [], "files": [str(path)], "reason": f"不可解析: {error}"}
+            )
+            continue
+        _flatten(payload, [], str(path), registry.entries, registry.aliases)
+
+    for index, entry in enumerate(registry.entries, start=1):
+        entry.ordinal = index
+
+    by_key: dict[str, list[NumberEntry]] = {}
+    for entry in registry.entries:
+        by_key.setdefault(entry.key, []).append(entry)
+    for key, entries in by_key.items():
+        distinct = sorted({round(entry.value, 9) for entry in entries})
+        if len(distinct) > 1:
+            registry.conflicts.append(
+                {
+                    "key": key,
+                    "values": distinct,
+                    "files": sorted({entry.file for entry in entries}),
+                    "reason": "同一 key 在不同位置取不同值",
+                }
+            )
+    return registry
+
+
+def _decimals_of(literal: str) -> int:
+    return len(literal.split(".")[1]) if "." in literal else 0
+
+
+def _norm_thousands(text: str) -> str:
+    text = text.replace("\\,", "  ").replace("{,}", "  ")
+    return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", " ", text)
+
+
+def _strip_for_tokens(text: str) -> str:
+    text = strip_tex_comments(text)
+    text = _BIB_ENV_RE.sub(" ", text)
+    text = strip_tex_code_blocks(text)
+    text = _MATH_ENV_RE.sub(" ", text)
+    text = _DISPLAY_MATH_RE.sub(" ", text)
+    text = _INLINE_MATH_RE.sub(" ", text)
+    text = _DOLLAR_MATH_RE.sub(" ", text)
+    text = strip_tex_non_content(text)
+    text = _VERB_RE.sub(" ", text)
+    text = _STRUCT_CMD_RE.sub(" ", text)
+    text = _NUM_BRACKET_RE.sub(" ", text)
+    text = _URL_RE.sub(" ", text)
+    text = _PATH_RE.sub(" ", text)
+    return text
+
+
+def _blank(source: str, matches: list[re.Match[str]]) -> str:
+    chars = list(source)
+    for match in matches:
+        for index in range(*match.span()):
+            chars[index] = " "
+    return "".join(chars)
+
+
+def _extract_tokens(text: str, already_stripped: bool = False) -> list[NumberToken]:
+    body = _norm_thousands(text if already_stripped else _strip_for_tokens(text))
+    found: list[NumberToken] = []
+
+    def add(match: re.Match[str], value: float | None, decimals: int, is_percent: bool) -> None:
+        if value is None or not math.isfinite(value):
+            return
+        start, end = match.span()
+        context = body[max(0, start - 36): min(len(body), end + 36)].replace("\n", " ")
+        found.append(
+            NumberToken(
+                value=value,
+                decimals=decimals,
+                is_percent=is_percent,
+                start=start,
+                end=end,
+                context=context,
+            )
+        )
+
+    sci_tex = list(_PAPER_SCI_TEX_RE.finditer(body))
+    for match in sci_tex:
+        try:
+            value = float(match.group(1)) * 10.0 ** int(match.group(2))
+        except (ValueError, OverflowError):
+            value = None
+        add(match, value, _decimals_of(match.group(1)), False)
+    stage = _blank(body, sci_tex)
+
+    sci_e = list(_PAPER_SCI_E_RE.finditer(stage))
+    for match in sci_e:
+        try:
+            value = float(match.group(1)) * 10.0 ** int(match.group(2))
+        except (ValueError, OverflowError):
+            value = None
+        add(match, value, _decimals_of(match.group(1)), False)
+    stage = _blank(stage, sci_e)
+
+    percents = list(_PAPER_PERCENT_RE.finditer(stage))
+    for match in percents:
+        numeral = re.search(r"[-+]?\d+(?:\.\d+)?", match.group(0))
+        if numeral is None:
+            continue
+        add(match, _parse_scalar(numeral.group(0)), _decimals_of(numeral.group(0)), True)
+    stage = _blank(stage, percents)
+
+    for match in _PAPER_PLAIN_RE.finditer(stage):
+        add(match, _parse_scalar(match.group(0)), _decimals_of(match.group(0)), False)
+    return found
+
+
+def _is_structural(token: NumberToken, text: str) -> bool:
+    value = token.value
+    if abs(value - round(value)) < 1e-9 and 1900 <= value <= 2100:
+        return True
+    before = text[max(0, token.start - 18): token.start]
+    after = text[token.end: token.end + 24]
+    # 0-1 变量、0–1 规划这类方法记号，负号不是结果的符号
+    if value < 0 and before.rstrip()[-1:].isdigit():
+        return True
+    if abs(value - round(value)) < 1e-9 and re.match(r"^\s*[-–]\s*\d", after):
+        return True
+    if _STRUCT_BEFORE_RE.search(before) and (
+        _STRUCT_AFTER_RE.match(after) or _DECIMAL_PLACES_RE.match(after) or abs(value) <= 99
+    ):
+        return True
+    if _STRUCT_AFTER_RE.match(after) and abs(value) <= 99:
+        return True
+    # 月份/日期：2023 年 1 月至 6 月、7 月数据
+    if 1 <= abs(value) <= 31 and re.match(r"^\s*(?:月|日)", after):
+        return True
+    if _YEAR_RE.fullmatch(str(int(value))) and _YEAR_RE.search(before + after):
+        return True
+    return False
+
+
+def _matches(entry: NumberEntry, token: NumberToken) -> bool:
+    try:
+        # 整数 token 不能靠四舍五入“匹配”一个小数注册值：0 不应匹配 0.064。
+        if token.decimals == 0 and abs(entry.value - round(entry.value)) > 1e-9:
+            return False
+        if abs(round(entry.value, token.decimals) - round(token.value, token.decimals)) < 1e-9:
+            return True
+        if token.is_percent and abs(entry.value) < 1.0:
+            if abs(round(entry.value * 100, token.decimals) - round(token.value, token.decimals)) < 1e-9:
+                return True
+        if not token.is_percent and entry.unit.strip() in {"%", "％"} and abs(entry.value) >= 1.0:
+            if abs(round(entry.value / 100, token.decimals) - round(token.value, token.decimals)) < 1e-9:
+                return True
+    except (ValueError, OverflowError):
+        return False
+    return False
+
+
+def _resolve_placeholder(key: str, registry: Registry) -> bool:
+    exact = [entry for entry in registry.entries if entry.key == key]
+    if exact:
+        return True
+    alias = registry.aliases.get(key) or []
+    return len(alias) == 1
+
+
+def check_traceability(
+    problem_dir: Path,
+    paper_dir: Path,
+    thresholds: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """G1 检查（返回 ``id=traceability`` 的检查结果）。"""
+    main = (paper_dir / "论文.tex").resolve()
+    if not main.is_file():
+        return {"id": "traceability", "status": "N/A", "detail": "无 论文.tex"}
+
+    registry = load_registry(problem_dir)
+    if not registry.files:
+        # 有 {{key}} 占位但连注册表都没有：这是明确的失败，不是 N/A
+        paper_text = "\n".join(strip_tex_comments(read_text(path)) for path in collect_tex_files(paper_dir))
+        if _PLACEHOLDER_RE.search(paper_text):
+            return {
+                "id": "traceability",
+                "status": "FAIL",
+                "detail": "正文含 {{key}} 占位，但没有 numbers.json/冻结数字.json",
+            }
+        return {
+            "id": "traceability",
+            "status": "N/A",
+            "detail": "无 numbers.json 或 冻结数字.json",
+        }
+
+    paper_text = "\n".join(strip_tex_comments(read_text(path)) for path in collect_tex_files(paper_dir))
+    placeholders = _PLACEHOLDER_RE.findall(paper_text)
+    unknown_placeholders = sorted({value.strip() for value in placeholders if not _resolve_placeholder(value.strip(), registry)})
+    malformed = paper_text.count("{{") != len(placeholders) or paper_text.count("}}") != len(placeholders)
+
+    # 占位符本身不参与数字 token 扫描（否则 {{q1}} 的 1 会被当成结果数字）
+    token_text = _PLACEHOLDER_RE.sub(lambda match: " " * len(match.group(0)), paper_text)
+    stripped_text = _norm_thousands(_strip_for_tokens(token_text))
+    tokens = _extract_tokens(stripped_text, already_stripped=True)
+
+    untraceable: list[dict[str, Any]] = []
+    for token in tokens:
+        if _is_structural(token, stripped_text):
+            continue
+        if any(_matches(entry, token) for entry in registry.entries):
+            continue
+        untraceable.append(
+            {
+                "value": token.value,
+                "percent": token.is_percent,
+                "decimals": token.decimals,
+                "context": token.context.strip()[:120],
+            }
+        )
+
+    issues: list[str] = []
+    if unknown_placeholders:
+        issues.append("未知占位 key: " + ", ".join(unknown_placeholders[:5]))
+    if malformed:
+        issues.append("{{key}} 占位括号不配对")
+    max_key_conflicts = int(get_threshold(thresholds, "traceability", "maxKeyConflicts", 0))
+    if len(registry.conflicts) > max_key_conflicts:
+        issues.append(
+            f"同 key 不同值 {len(registry.conflicts)} 处（上限 {max_key_conflicts}）: "
+            + "; ".join(
+                f"{item.get('key') or '?'}={item.get('values')}" for item in registry.conflicts[:5]
+            )
+        )
+
+    max_untraceable = int(get_threshold(thresholds, "traceability", "maxUntraceable", 0))
+    if len(untraceable) > max_untraceable:
+        issues.append(f"未溯源数字 {len(untraceable)} 个（上限 {max_untraceable}）")
+
+    status = "FAIL" if issues else "PASS"
+    detail = (
+        f"数字 token={len(tokens)}，未溯源={len(untraceable)}；"
+        f"注册键={len({entry.key for entry in registry.entries})}，同键冲突={len(registry.conflicts)}；"
+        f"占位={len(placeholders)}，未知={len(unknown_placeholders)}"
+    )
+    if issues:
+        detail += "；" + "；".join(issues[:4])
+    if untraceable:
+        samples = []
+        for item in untraceable[:5]:
+            samples.append(f"{item['value']:g}（{item['context'] or '无上下文'}）")
+        detail += "；样例: " + "; ".join(samples)
+    return {
+        "id": "traceability",
+        "status": status,
+        "detail": detail,
+        "tokens": len(tokens),
+        "untraceable": untraceable,
+        "registry_keys": len({entry.key for entry in registry.entries}),
+        "key_conflicts": registry.conflicts,
+        "placeholders": len(placeholders),
+        "unknown_placeholders": unknown_placeholders,
+    }
+
+
+def _parser():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="G1 数字闸门（全文数字回溯 numbers.json）")
+    parser.add_argument("problem", help="赛题工作区，如 2026A")
+    parser.add_argument("--root", default=".", help="项目根目录（默认当前目录）")
+    parser.add_argument("--thresholds", default=None, help="thresholds.json 路径（默认按约定查找）")
+    parser.add_argument("--json", action="store_true", help="输出 JSON（默认行为）")
+    return parser
+
+
+def main() -> None:
+    from .verify_all import resolve_workspace
+
+    args = _parser().parse_args()
+    try:
+        workspace = resolve_workspace(Path(args.root).resolve(), args.problem)
+        result = check_traceability(workspace, workspace / "论文", load_thresholds(args.thresholds))
+    except ValueError as error:
+        print_json({"id": "traceability", "status": "ERROR", "detail": str(error)})
+        raise SystemExit(EXIT_INPUT)
+    print_json(result)
+    raise SystemExit(EXIT_OK if result["status"] == "PASS" else EXIT_FAIL)
+
+
+if __name__ == "__main__":
+    setup_stdio()
+    main()

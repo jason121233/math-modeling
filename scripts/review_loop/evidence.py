@@ -129,7 +129,10 @@ _PYTHON_NAMES = frozenset({"python", "python.exe", "python3", "python3.exe", "py
 # - evidence：嵌套代理——内层命令被安全策略拒绝也退出 1，外层按 expect_exit=1 就成了"证实"；
 # - engine / calibrate / bench / fetch / tests：会写文件或联网。
 _READONLY_PACKAGE_SCRIPTS = frozenset({"verify_all.py", "blind_review.py", "gates.py"})
-_READONLY_CHECK_SCRIPTS = frozenset({"check_latex_log.py", "check_figures.py", "check_ai_taste.py"})
+_READONLY_CHECK_SCRIPTS = frozenset({
+    "check_latex_log.py", "check_figures.py", "check_ai_taste.py",
+    "check_citations.py", "check_numbers.py",
+})
 
 # 脚本参数里不允许出现的前缀：这些开关会把结果写到任意路径，证据命令必须只读
 _REJECTED_SCRIPT_PREFIXES = ("--report", "--output", "--out", "--write", "--save", "--export", "--json-path")
