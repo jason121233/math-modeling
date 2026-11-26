@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.1.0 (2026-11-26)
+
+本版在 1.0.0 的生态声学链路之上增加“高分冲刺层”：新增 **M41–M43 三篇**，模型库从 40 篇扩到 43 篇；既有 M35–M40 主模型、G1/G3 门禁逻辑不变。
+
+### 新增模型库
+
+- **M41 生态声学高分统计审计**：S 级审计——`GroupKFold`/留一个体（LOIO）与训练折内预处理、GLMM 随机截距、生存 frailty 的适用条件（每人仅一次事件时改个体聚类稳健 SE）、Fine–Gray 无标准 frailty 扩展；链式误差用后验概率/混淆矩阵抽样 + ≥2000 次 MC + 收敛检查，误差传递系数/方差贡献；FDR、效应量、95% CI 与 Cox/线性/GLMM/AFT 前提检验；附否决/降级清单（音频大模型、高精度声学数值模型、全贝叶斯 MCMC、外部录音、空泛抒情/硬件）。
+- **M42 生态声学 A 级高分方法**：Urick 与自由指数经验模型对照（AICc/LOOCV/残差，`n` 不强制 20）、frailty 与 AFT（`Weibull/LogNormal/LogLogistic`，TR 与 Cox HR 对照）、音节级 onset 分割 + DTW 层次聚类（ARI/NMI 对照整段 MFCC）、SHAP/森林图/PDP/ICE 的解释边界。
+- **M43 生态声学 B 级策略与呈现**：系统动力学与空间分级仅在长期序列/地理图层支持时启用，否则降级为情景表/规则表；方法+数据两类稳健性（bootstrap、剔除 10%、5% 噪声，预先定通过标准）；KM 风险表、频谱/森林/衰减/Pareto 的期刊级图表规范。
+
+### 路由与模板
+
+- **feat(SKILL.md)**: §3.1 四问路由增加冲刺层：Q1 冲刺 M42（DTW）、Q2 冲刺 M42（Urick 对照）、Q3 冲刺 M41/M42（审计+frailty/AFT）、Q4 冲刺 M43（SD/空间分级）、全链 M41–M43；明确 S 级未闭环不交稿、A/B 不满足数据条件就降级。
+- **feat(template)**: 新增 `templates/论文/生态声学_高分增补.tex`，含效应量/FDR 表、链式误差表、Urick/经验对照、frailty/AFT、DTW 分型、稳健性与 KM 风险表图注。
+- **docs(index)**: `触发词索引.md`、`docs/MODEL-LIBRARY.md`、`README.md`、`docs/ARCHITECTURE.md` 同步；`validate-package.mjs` 的 `MODEL_LIBRARY_MIN` 提到 43。
+
+### 口径修正
+
+- “Leave-One-Subject-Out”在本库统一写作 **LOIO（留一个体）**；只有 1 段/个体时不用 LOIO，优先分组 CV。
+- 不把 `lifelines` 的 `cluster_col` 稳健 SE 冒充 frailty；不声称 Fine–Gray 有标准 frailty 扩展。
+- AFT 与 Cox 是假设不同的对照，不是“更高级”；Urick `n=20` 只在数据支持时采用。
+- 全贝叶斯 MCMC 不作主模型，仅在简单层次模型收敛诊断（Rhat<1.01、ESS 足够）通过时作稳健性对照；与 M37 的 PyMC 示例不冲突。
+
+### 测试与升级提示
+
+- 回归：`python3 -m unittest discover -s scripts/tests -q` **282 tests OK**；`npm test` **48/48 pass**；`npm run check` **58 项 OK / 0 FAIL / 0 SKIP**；`minimal-ok` 夹具 `verify_all` 十项 **all_pass=true**、退出码 0。
+- 版本载体 `package.json`、`package-lock.json`、`dsh.plugin.json`、`values/thresholds.json`、5 个 `preset.yml` 统一为 **1.1.0**。
+- 旧工作区升级后模型库从 40 篇变 43 篇；下游若硬编码“40 篇”，改为读目录或 43。
+
 ## 1.0.0 (2026-11-26)
 
 本版把 APMCM 2026 C（非洲企鹅声学通信）所需的生态声学链路并入模型库：音频信号工程、生存/竞争风险、混合效应、传播与策略优化、链式接口与论文规范，共新增 **M35–M40 六篇**；模型库从 34 篇扩到 40 篇，版本升到 1.0.0。

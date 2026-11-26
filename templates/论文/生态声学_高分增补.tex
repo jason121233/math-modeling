@@ -1,0 +1,93 @@
+% 生态声学高分增补模板（APMCM 2026 C）
+% 用法：接到 5.模型建立与求解、8.模型检验、9.评价与改进；所有 {{...}} 换成真实数值/单位/文献。
+% 先读 M41（S 级审计）、M42（A 级方法）、M43（B 级呈现）；没有跑过的内容不要写进论文。
+
+\subsection{统计推断与效应量报告}
+所有组间比较同时报告样本量、效应量、95\% 置信区间与 $p$ 值，不唯 $p$ 值。
+多重比较采用 Benjamini--Hochberg FDR 校正（共 {{m}} 个预计划对比）；
+校正前/后结果见表~\ref{tab:effect}。效应量按尺度选择：
+连续变量用 Cohen's $d$ 或 Cliff's $\delta$，二分类用 OR，生存用 HR，
+模型整体用 $R^2$ 或 C-index。Cox 模型用 Schoenfeld 残差检验比例风险假设
+（$p={{ph_p}}$）；线性模型报告残差/QQ、Breusch--Pagan 与 VIF；
+GLMM 报告 ICC、过离散与收敛状态。前提不满足时改用分层/稳健标准误/时间交互，
+不直接报告未校正的 HR。
+
+\begin{table}[!htbp]
+  \centering
+  \caption{组间比较的效应量与多重比较校正（$n={{N}}$）}
+  \label{tab:effect}
+  \begin{tabular}{lccccc}
+    \toprule
+    比较 & 效应量 & 95\% CI & 原始 $p$ & FDR $q$ & 结论 \\
+    \midrule
+    {{对比1}} & {{效应1}} & $[{{lo1}},{{hi1}}]$ & {{p1}} & {{q1}} & {{结论1}} \\
+    {{对比2}} & {{效应2}} & $[{{lo2}},{{hi2}}]$ & {{p2}} & {{q2}} & {{结论2}} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{链式误差与总不确定性}
+Q1 的叫声分型不是确定标签。本文用 {{概率来源}} 得到每个音频的类别概率，
+按后验概率抽样 {{M}} 次（$M={{M}}$），把每次抽样的 \texttt{call\_type}
+传入 Q2 的距离模型，再把 Q2 的 \texttt{r\_max} 分布传入 Q3 的生存模型，
+得到端到端的总不确定性。Q2 参数不确定性用 {{bootstrap/协方差}} 传播，
+Q3 事件抽样用 {{方法}} 传播。每环的误差传递系数定义为
+$S_k=(\Delta Y/Y)/(\Delta X_k/X_k)$；非线性环节补充方差贡献或 Sobol 指数。
+表~\ref{tab:chain} 报告各环与总区间的 2.5\%/50\%/97.5\% 分位；
+若 $M$ 次后分位数未收敛，增加次数而不是直接报点估计。
+
+\begin{table}[!htbp]
+  \centering
+  \caption{链式误差传导与总不确定性（$M={{M}}$ 次）}
+  \label{tab:chain}
+  \begin{tabular}{lccc}
+    \toprule
+    环节 & 输出 & 95\% 区间 & 传递系数/方差贡献 \\
+    \midrule
+    Q1 分型 & \texttt{call\_type} & -- & -- \\
+    Q2 距离 & $r_{\max}$ & $[{{r_lo}},{{r_hi}}]$ & {{S2}} \\
+    Q3 响应 & HR/响应概率 & $[{{y_lo}},{{y_hi}}]$ & {{S3}} \\
+    总链 & 策略指标 & $[{{tot_lo}},{{tot_hi}}]$ & -- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{传播模型：Urick 与经验模型对照}
+本文同时拟合 Urick 传播损失
+$TL(r)=TL_0+n\log_{10}(r/r_0)+\alpha(r-r_0)$（$n=20$）
+与自由指数经验模型（$n={{n_emp}}$），用 AICc、LOOCV 与残差图比较。
+Urick 的 AICc 为 {{aic_urick}}，经验模型为 {{aic_emp}}，$\Delta$AICc=${{daic}}$；
+最终采用 {{选中模型}}，并在 {{外推距离}} 以外标注“模型外推”。
+吸收系数 $\alpha={{alpha}}$ dB/m（原始单位 {{alpha_unit}}），
+接收级 $L_p(r)=L_p(r_0)-TL(r)$，检测阈值 {{snr_min}} dB。
+
+\subsection{脆弱模型与加速失效时间}
+同一企鹅多次回放不独立：本文用 frailty 模型
+$h_{ij}(t)=h_0(t)\exp(X_{ij}\beta+b_i)$，$b_i\sim N(0,\sigma_b^2)$，
+$\sigma_b^2={{sigma_b2}}$；若每只仅一次事件，改用个体聚类稳健标准误，
+并说明脆弱方差不可识别。另拟合 {{AFT分布}} AFT 模型，
+时间比 $TR={{TR}}$（95\% CI $[{{TR_lo}},{{TR_hi}}]$），与 Cox 的 HR
+做方向/量级对照。AFT 只在随访窗口 {{T_max}} s 内解释，不外推。
+
+\subsection{音节级 DTW 分型}
+先用 onset/能量分割得到音节（最小 {{min_ms}} ms），提取音节 MFCC/时长/峰值频率，
+再用 DTW 计算时序距离（Sakoe--Chiba 窗宽 {{band}}），
+层次聚类得到 $K={{K}}$ 类。与整段 MFCC 聚类对比 ARI={{ARI}}、NMI={{NMI}}；
+分割参数、窗宽和路径归一化方式见附录。聚类编号只作分析标签，
+不直接命名为“物种语言”；每类给出频谱与音节时长画像。
+
+\subsection{稳健性与图表规范}
+稳健性包括方法替换（{{方法A}}$\leftrightarrow${{方法B}}）与数据扰动
+（bootstrap、剔除 10\%、加 5\% 噪声）；通过标准预先定为
+“方向不变、核心参数落在原 95\% CI、$|\Delta|/SE<1$”。
+图~\ref{fig:km-risk} 的 KM 曲线含 95\% CI、删失标记与风险表；
+频谱图注明采样率/窗长/色标，森林图用对数轴，衰减图带置信带，
+ Pareto 图标注推荐点与不确定区间。所有图 300 dpi、图内无标题。
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.82\linewidth]{求解/问题3/图片/KM曲线.png}
+  \caption{响应时间的 Kaplan--Meier 曲线（$n={{N}}$，事件 {{n_event}}，
+  删失 {{n_cens}}）；阴影为 95\% CI，底部为风险表。}
+  \label{fig:km-risk}
+\end{figure}

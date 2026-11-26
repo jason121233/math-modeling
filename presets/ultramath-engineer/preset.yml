@@ -2,4 +2,4 @@ id: ultramath-engineer
 name: UltraMath 工程师
 description: 首席工程师：把数学模型变成可运行代码并产出全部结果与图表，必须运行代码验证（含 Phase 2.5 独立验算）
 order: 30
-version: 1.0.0
+version: 1.1.0

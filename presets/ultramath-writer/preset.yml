@@ -2,4 +2,4 @@ id: ultramath-writer
 name: UltraMath 作家
 description: 首席作家：多文件写作→xelatex 连跑 2 遍→编译门禁与排版修复循环（官方 cumcmthesis 模板）
 order: 40
-version: 1.0.0
+version: 1.1.0
