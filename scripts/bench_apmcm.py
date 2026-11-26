@@ -11,8 +11,8 @@
     python scripts/bench_apmcm.py --submission 2023B \\
         --problem benchmarks/apmcm/problems/2023/B.md \\
         --json bench-2023B.json --report bench-2023B.md
-    python scripts/bench_apmcm.py --submission 2023B/求解        # 直接指向求解目录
-    python scripts/bench_apmcm.py --self-test                   # fixtures 回归断言
+    python scripts/bench_apmcm.py --submission 2026C/求解        # 直接指向求解目录
+    python scripts/bench_apmcm.py --self-test                   # 1.3.0 起只跑 2026C fixtures
 
 五个维度（合 100 分，全部确定性、每项扣分都带 文件:行）：
 
@@ -32,9 +32,10 @@
 
 退出码：0 评测完成（分数高低不影响退出码）；1 自检断言失败；2 输入/环境错误。
 
-基线（``--self-test``，2026-11，依赖齐全）：合规样例 100.0 / 缺陷样例 25.9，
-分差 74.1。缺 Pillow/numpy 时门禁上限降为 13（合规样例 93.0 / 缺陷样例 22.7），
-自检按"本机上限"断言并在输出里列出未验证项——跳过不等于通过。
+基线（``--self-test``，2026-11，依赖齐全）：1.3.0 起只跑 APMCM 2026C（非洲企鹅/生态声学）
+的 minimal-ok 与 typical-defect 两套夹具；2023B 夹具保留为向后兼容，不再进入默认自检。
+缺 Pillow/numpy 时门禁上限下降，自检按"本机上限"断言并在输出里列出未验证项——
+跳过不等于通过。
 """
 
 from __future__ import annotations
@@ -1202,16 +1203,18 @@ def _gate_capacity() -> tuple[float, list[str]]:
     missing: list[str] = []
     if not (_module_importable("PIL") and _module_importable("numpy")):
         capacity -= GATE_POINTS_VERIFY["figures"] + GATE_POINTS_FIGURES
-        missing.append("缺 Pillow/numpy → 图表项（1+6 分）未验证")
+        capacity -= GATE_POINTS_VERIFY["code"]
+        missing.append("缺 Pillow/numpy → 图表项（1+6 分）与代码实际运行（2 分）未验证")
     return capacity, missing
 
 
 def self_test(min_gap: float) -> int:
     cases = [
-        ("minimal-ok", FIXTURES_DIR / "minimal-ok" / "2023B"),
-        ("typical-defect", FIXTURES_DIR / "typical-defect" / "2023B"),
+        ("minimal-ok", FIXTURES_DIR / "minimal-ok" / "2026C"),
+        ("typical-defect", FIXTURES_DIR / "typical-defect" / "2026C"),
     ]
-    problem = PROBLEMS_DIR / "2023" / "B.md"
+    # 2026C 的完整题面元数据未随包收录；缺省按 10 项通用交付清单评分。
+    problem = PROBLEMS_DIR / "2026" / "C.md"
     results: list[tuple[str, dict[str, Any]]] = []
     for name, path in cases:
         if not path.is_dir():

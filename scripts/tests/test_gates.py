@@ -56,6 +56,35 @@ def _report(rate_line: str, extra: str = "") -> str:
     return f"# 验算报告\n\n{rate_line}\n\n{filler}\n{extra}\n"
 
 
+def _write_paper_sources(workspace: Path) -> None:
+    """paper 门夹具的知识来源登记：本文没有公式，登记一条通用说明即可 PASS。"""
+    derivation = workspace / "审稿" / "知识来源自推导.md"
+    derivation.parent.mkdir(parents=True, exist_ok=True)
+    derivation.write_text("# 说明\n\n本文只做定性讨论，未采用外部模型。\n", encoding="utf-8", newline="\n")
+    registry = workspace / "results" / "sources.json"
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_text(
+        json.dumps(
+            {
+                "schemaVersion": "1.3.0",
+                "entries": [
+                    {
+                        "key": "paper-only",
+                        "type": "reference",
+                        "statement": "本文不含关键模型或公式",
+                        "sourceStatus": "generic-self-derived",
+                        "derivationRef": "审稿/知识来源自推导.md",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
 class FrameworkGateTests(unittest.TestCase):
     def test_complete_framework_passes(self) -> None:
         with support.temp_dir() as tmp:
@@ -207,6 +236,7 @@ class PaperGateTests(unittest.TestCase):
                 json.dumps({"目标值": 0.8051, "误差%": 3.2}, ensure_ascii=False),
                 encoding="utf-8",
             )
+            _write_paper_sources(workspace)
             result = gates.gate_paper(Path(tmp), "2026A")
         self.assertTrue(result["passed"], result)
         self.assertEqual(gates.exit_code_for_gate(result), 0)
@@ -230,6 +260,7 @@ class PaperGateTests(unittest.TestCase):
         (workspace / "冻结数字.json").write_text(
             json.dumps({"objective": 0.8051, "error_pct": 3.2}), encoding="utf-8"
         )
+        _write_paper_sources(workspace)
         return workspace
 
     def test_short_paper_leaves_ai_taste_unverified(self) -> None:
@@ -239,7 +270,7 @@ class PaperGateTests(unittest.TestCase):
             result = gates.gate_paper(Path(tmp), "2026A")
         self.assertEqual(result["failed"], [])
         self.assertEqual(result["missing"], [])
-        self.assertEqual(result["unverified"], ["ai_taste"], result)
+        self.assertEqual(result["unverified"], ["ai_taste", "citations"], result)
         self.assertEqual(gates.exit_code_for_gate(result), 3)
 
     def test_soft_ai_taste_is_skip_not_pass(self) -> None:
@@ -248,7 +279,7 @@ class PaperGateTests(unittest.TestCase):
             self._short_paper_workspace(tmp)
             result = gates.gate_paper(Path(tmp), "2026A", soft=("ai_taste",), soft_reason="正文过短")
         self.assertEqual(result["failed"], [])
-        self.assertEqual(result["unverified"], [], result)
+        self.assertEqual(result["unverified"], ["citations"], result)
         self.assertEqual(result["downgraded"], ["ai_taste"], result)
         self.assertEqual(gates.exit_code_for_gate(result), 3)
         statuses = {item["id"]: item["status"] for item in result["checks"]}

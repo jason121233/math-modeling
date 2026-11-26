@@ -298,10 +298,12 @@ class TableStampTests(unittest.TestCase):
             self.assertEqual(status, "FAIL")
             self.assertIn("未声明 frozen-source", detail)
 
-    def test_manual_stamp_is_explicit_escape(self) -> None:
+    def test_manual_stamp_goes_to_human_review(self) -> None:
         with support.temp_dir() as tmp:
             _write_paper(Path(tmp), "% frozen-source: manual（手填，无 CSV）\n" + self.BIG_TABLE)
-            self.assertEqual(_status(Path(tmp))[0], "PASS")
+            status, detail = _status(Path(tmp))
+            self.assertEqual(status, "SKIP")
+            self.assertIn("人工复核", detail)
 
     def test_small_symbol_table_is_ignored(self) -> None:
         with support.temp_dir() as tmp:

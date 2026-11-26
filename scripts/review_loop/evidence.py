@@ -131,7 +131,8 @@ _PYTHON_NAMES = frozenset({"python", "python.exe", "python3", "python3.exe", "py
 _READONLY_PACKAGE_SCRIPTS = frozenset({"verify_all.py", "blind_review.py", "gates.py"})
 _READONLY_CHECK_SCRIPTS = frozenset({
     "check_latex_log.py", "check_figures.py", "check_ai_taste.py",
-    "check_citations.py", "check_numbers.py",
+    "check_citations.py", "check_numbers.py", "check_chain.py",
+    "check_knowledge_source.py",
 })
 
 # 脚本参数里不允许出现的前缀：这些开关会把结果写到任意路径，证据命令必须只读

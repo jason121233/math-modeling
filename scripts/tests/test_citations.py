@@ -13,6 +13,7 @@ import support  # noqa: E402
 
 sys.path.insert(0, str(support.SCRIPTS_DIR))
 from review_loop.citations import check_citations  # noqa: E402
+from review_loop.source_verify import load_or_create_key, sign_record  # noqa: E402
 
 _FILLER = (
     "本文对充电需求与选址问题进行建模，先核对单位与数据口径，再比较不同情景下的结果。"
@@ -88,8 +89,8 @@ class CitationGateTests(unittest.TestCase):
         self.assertEqual(result["status"], "SKIP", result)
         self.assertEqual(result["external_unverified"], 1)
 
-    def test_local_cache_with_fetch_time_and_hash_passes(self) -> None:
-        """只有本地缓存同时给出 DOI、抓取时间、响应 sha256 时才可 PASS。"""
+    def test_unsigned_local_cache_fails(self) -> None:
+        """本地缓存即使带 DOI、抓取时间、响应 sha256，没有核验脚本签名就 FAIL。"""
         bib = (
             "\\begin{thebibliography}{9}\n"
             "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2026.001.\n"
@@ -115,11 +116,12 @@ class CitationGateTests(unittest.TestCase):
                 encoding="utf-8",
             )
             result = self._check(tmp, _paper_body(bib=bib), submission_date="2025-09-30")
-        self.assertEqual(result["status"], "PASS", result)
-        self.assertEqual(result["external_unverified"], 0)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("核验缓存不合法", result["detail"])
+        self.assertEqual(result["external_unverified"], 1)
 
-    def test_cache_without_hash_is_not_verification(self) -> None:
-        """缓存只写 verified=true、没有响应哈希，仍不能自证通过。"""
+    def test_cache_without_hash_fails(self) -> None:
+        """缓存只写 verified=true、没有响应哈希，签名字段也不全，必须 FAIL。"""
         bib = (
             "\\begin{thebibliography}{9}\n"
             "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2026.001.\n"
@@ -134,8 +136,61 @@ class CitationGateTests(unittest.TestCase):
                 encoding="utf-8",
             )
             result = self._check(tmp, _paper_body(bib=bib), submission_date="2025-09-30")
-        self.assertEqual(result["status"], "SKIP", result)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("核验缓存不合法", result["detail"])
         self.assertEqual(result["external_unverified"], 1)
+
+    def test_signed_verification_cache_passes(self) -> None:
+        """只有 verify_sources.py 生成的签名缓存（HTTP 200/字段齐全）才能 PASS。"""
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2026.001.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\end{thebibliography}\n"
+        )
+        with support.temp_dir() as tmp:
+            workspace = Path(tmp)
+            key_path = workspace / "source.key"
+            key = load_or_create_key(key_path)
+            record = {
+                "key": "ref1",
+                "doi": "10.9999/fake.2026.001",
+                "requestedUrl": "https://doi.org/10.9999/fake.2026.001",
+                "finalUrl": "https://publisher.example.org/paper",
+                "httpStatus": 200,
+                "fetchedAt": "2025-01-01T00:00:00+08:00",
+                "title": "Charging site planning",
+                "publisher": "Publisher",
+                "contentType": "text/html",
+                "bodySha256": "a" * 64,
+                "bodyBytes": 12,
+                "grade": "A",
+                "observedGrade": "A",
+                "preprint": False,
+                "errorKind": "",
+                "error": "",
+            }
+            record["signature"] = sign_record(record, key)
+            (workspace / "results").mkdir(parents=True)
+            (workspace / "results" / "source_verification.json").write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": "1.3.0",
+                        "generatedBy": "verify_sources.py",
+                        "records": [record],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            result = self._check(
+                tmp,
+                _paper_body(bib=bib),
+                submission_date="2025-09-30",
+                thresholds={"knowledgeSource": {"keyFile": str(key_path)}},
+                key_file=key_path,
+            )
+        self.assertEqual(result["status"], "PASS", result)
+        self.assertEqual(result["external_verified"], 1)
 
     def test_empty_bracket_fails(self) -> None:
         body = _paper_body().replace("输出写入结果文件", "输出写入结果文件 [ ]")

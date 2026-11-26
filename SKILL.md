@@ -49,10 +49,10 @@ Phase 0 框架 → Phase 1 推导 → Phase 2 逐题编码 → Phase 2.5 独立�
 | 阶段 | 必做产物 | 门禁 |
 |---|---|---|
 | Phase 0 | `求解/模型推导/框架设计.md`：①一句话核心思想 ②核心量(≤3) ③N 问递进表（N = 题目实际小问数） ④命题树(≤2 层) | 四条齐才能进 Phase 1 |
-| Phase 1 | `求解/模型推导/问题X_数学推导.md`：量纲、假设[强]/[弱]、方法理由与备选 | 每题一份，缺则回补 |
+| Phase 1 | `求解/模型推导/问题X_数学推导.md`：量纲、假设[强]/[弱]、方法理由与备选；关键模型/公式/参数/统计量/数据口径同步登记到 `results/sources.json` | 每题一份，缺则回补；关键条目缺来源且未显式标 `generic-self-derived` 不过 |
 | Phase 2 | `求解/问题X/问题X_求解.py` + `结果/*.csv` + `图片/*.png` | `py_compile` 通过 → **实际运行** → 产物非空；禁止"待运行" |
 | Phase 2.5 | `求解/verifier-report.md`：独立复算记录 + 一行 `分歧率：x%`（取 10–30% 档时还须写仲裁结论：采信谁、依据是什么） | 报告 ≥100 字符；分歧 **<10% PASS**；**10–30% SUSPECT**，没有仲裁结论不过（带证据定位谁错）；**>30% FAIL 回退 Phase 2** |
-| Phase 3 | `论文/论文.tex` → `论文/论文.pdf` | `xelatex` 连跑 **2 遍** + `python "$SKILL_ROOT/scripts/check_latex_log.py" 论文.log --expect 0`（`--expect 0` = 允许的 `^!` 错误行数**上限**为 0，不是"日志里找 expect 字样"） |
+| Phase 3 | `论文/论文.tex` → `论文/论文.pdf` | `verify_all.py` 在临时目录重编 **2 遍**，再用 `check_latex_log.py 论文.log --expect 0` 判定；旧 `论文.log` 不能冒充本次编译，有 TeX 无 `xelatex` 时旧日志早于源文件直接 FAIL，否则 SKIP |
 | Phase 4 | `审稿/seat-{a,b,c}.json` 三席盲评 + `审稿/修复记录.md` | **任一席加权总分 ≥85 且该席无单维 <70 视为国一档**；**任一席 <70，或任一席 `blockers` 非空，即不通过**（阻断项一票否决，加权分不能抵消）；**席间同维差 >20 分**视为证据冲突，带证据重评，不取平均；机器判定用 `blind_review.py`（见下） |
 
 ### 2.1 写作阶段硬规则（R1–R7，Phase 3 必读）
@@ -64,8 +64,9 @@ Phase 0 框架 → Phase 1 推导 → Phase 2 逐题编码 → Phase 2.5 独立�
 5. **结论形容词过阈值**：`robust` 仅当 (区间上界−下界)/点估计 ≤20%；`halves / more than halves` 仅当降幅 ≥50%；`dominates` 仅当两维都不劣且至少一维严格优；`beats` 必须同口径 + MAE/RMSE，不能只给被低基数放大的相对指标；`traceable` 仅当注册表覆盖率 100% 且 G1 通过。
 6. **全局账本唯一**：同一参数只定义一次、一个值、一个单位、一个 baseline；每问开头列出用到的全局 key 与本问新增假设；符号表 100% 覆盖、一符一义；同一 key 不允许在第二处重新定义。
 7. **承诺必须交付**：正文每个“见 §X / 表 N / 图 N / 附录 X”都要解析到真实对象；附录给“脚本 → 产物 → 图表号”映射；承诺过的情景/附表/完整信必须真的存在。
+8. **知识来源同文献一样“未核验不写”**：模型、公式、定理、参数取值、统计量定义、数据口径都必须能落到 `results/sources.json` 的某个 key；A/B 级外部来源必须由 `scripts/verify_sources.py` 联网抓取并写入签名缓存，黑名单域名直接 FAIL；无外部来源的通用方法必须显式标 `generic-self-derived` 并给出真实 `derivationRef`。禁止凭记忆补 DOI、链接、页码或作者。
 
-### 2.2 Phase 4 定稿前自检 12 问
+### 2.2 Phase 4 定稿前自检 13 问
 
 1. 全文数字能否 100% 回溯到 `numbers.json`？（G1 / `traceability`）
 2. 摘要里有没有正文没有的数字或结论？（G2，暂人工）
@@ -79,10 +80,11 @@ Phase 0 框架 → Phase 1 推导 → Phase 2 逐题编码 → Phase 2.5 独立�
 10. 承诺的情景/附表/完整信是否真的交付？
 11. 单位是否跟数值一起写（元/万元/亿元/USD bn）？
 12. 公式上标是否在编译后的 PDF 里还在（γ²、R²、P_max）？
+13. 每个关键模型/公式/参数/统计量/数据口径是否在 `results/sources.json` 有 key？A/B 来源是否有签名核验缓存，通用方法是否显式标 `generic-self-derived` 且有真实推导锚点？
 
 **阈值以 `$SKILL_ROOT/values/thresholds.json` 为准**（本表数值与之一致；两者冲突时以该文件为唯一来源）。门禁未过不得进下一阶段；回退只修问题，不重做全新推导。进度维护在 `求解/进度.md`。
 
-**一键跑确定性门禁**（在 `PROJECT_ROOT` 内执行；覆盖编译日志、代码、格式与交叉引用、占位残留、图表、AI 味、注册值覆盖、数字回溯、引用、跨位置一致性十项；2026C 另加领域门，共 11 项）：
+**一键跑确定性门禁**（在 `PROJECT_ROOT` 内执行；覆盖编译日志、代码、格式与交叉引用、占位残留、图表、AI 味、注册值覆盖、数字回溯、知识来源、引用、跨位置一致性十一项；2026C 另加领域门（内含 `2026c_chain` 等子检查），共 12 项）：
 
 ```
 # 产物直接在 PROJECT_ROOT 下（求解/、论文/）——题号只用于报告标注
@@ -201,7 +203,7 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 - **图表**：优先 matplotlib（禁 seaborn/jet/rainbow）；环境缺 matplotlib 时允许 PIL/其它渲染器等价实现，但必须满足同一条 DPI **≥300**（`figures.minDpi`）与配色约束，并在 `运行说明.md` 声明渲染器。图内禁 `set_title()`（图题交给 `\caption`，避免双重标题）；`annotate`/`text` 标注关键数值允许，标题性文字禁止。
 - **排版**：禁 `\tableofcontents`、`\newpage`、`\pagebreak`；交叉引用统一 `\cref{}`；表格用 booktabs 三线表。
 - **数字一致**：摘要/正文/结论/表格中的关键数字必须与 `results/numbers.json` 或 `求解/**/冻结数字.json` **完全一致**；同 key 不允许出现第二个值（`traceability.maxUntraceable=0`、`traceability.maxKeyConflicts=0`），旧的“注册值覆盖率”`numbers.maxMismatch` 仍然保留。
-- **学术诚信**：不得编造文献、数据、实验结果；未读过的不引用，未跑出的不写；每个事实性 claim 必须有 `{cite:key}`，文献表只从被引集合生成，空括号/未引文献/越界 `[n]` 均为 0（`citations`）；LLM 产出必须经本地验证才可采用。
+- **学术诚信**：不得编造文献、数据、实验结果；未读过的不引用，未跑出的不写；每个事实性 claim 必须有 `{cite:key}`，文献表只从被引集合生成，空括号/未引文献/越界 `[n]` 均为 0（`citations`）；模型/公式/参数/统计量/数据口径同文献一样适用“未核验不写”，外部知识必须来自 A/B 分级，黑名单来源不得引用；LLM 产出必须经本地验证才可采用。
 - 产出目录：输入只读，`求解/`、`论文/`、`审稿/` 可写；不写 `SKILL_ROOT`。
 
 ## 5. 交付清单
@@ -211,6 +213,8 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 - [ ] `求解/运行说明.md`（环境、依赖安装、执行顺序、随机种子、渲染器声明）与依赖清单 `求解/requirements.txt`（或工作区根的 `environment.yml` / `pyproject.toml`）——工程师产出；bench 的可复现性门禁查这两样
 - [ ] `results/numbers.json`（或 `求解/**/冻结数字.json`，论文引用数字的唯一来源；G1）
 - [ ] 文献表（`.bib` / `results/bibliography.json` / `\begin{thebibliography}` 任一种；G3）
+- [ ] `results/sources.json`（知识来源登记表：key / 类型 / 表述 / 来源 / 分级 / 出处位置 / `paperRefs`；关键公式与模型必须覆盖）
+- [ ] `results/source_verification.json`（有 DOI/URL 时由 `scripts/verify_sources.py` 生成；无外部来源可缺）
 - [ ] `求解/verifier-report.md`（独立验算报告，含一行 `分歧率：x%`；SUSPECT 档附仲裁结论——`verifier` 门的必查产物）
 - [ ] `求解/进度.md`（各阶段完成情况与回退记录；门禁不查，缺了就说不清做到哪一步）
 - [ ] `论文/论文.tex`、`论文/论文.pdf`、`论文/论文.log`（0 处 `!` 错误）——**无 TeX 时降级为** `.tex` + 编译命令 + 在 `运行说明.md` 声明"未编译"
@@ -225,7 +229,7 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 | 无 matplotlib | 用 PIL 或其它渲染器画等价图，满足同一 DPI/配色/无图内标题约束，并在 `运行说明.md` 声明渲染器 | 用假图占位、把示意图当实测图 |
 | 缺 Pillow/numpy（`check_figures.py` 退出码 3，`figures` 记 SKIP） | `pip install Pillow numpy` 后重跑；确实装不上 → `--soft figures` 并在交付摘要声明"图表门禁未做机器验证"。基准 `--self-test` 同机会显示 93.0 vs 22.7（门禁上限 13/20，带 `[SKIP]` 说明），装齐后回到 100.0 vs 25.9 | 把 SKIP 当通过，或顺手 `--soft` 其它检查项 |
 | 门禁 JSON 带 `threshold_warnings`，或 stderr 出现 `[WARN] 阈值文件用不上` | 阈值文件坏了/路径不对，**实际生效的不是你给的阈值**（改用了随包默认或内置默认）：修好文件后重跑，以重跑结果为准 | 直接采用这次的 verdict（例：国一档线调到 90 却没生效，88 分被判 award） |
-| 无网络 | 只引赛题附件、手边教材（真实页码）、标准；方法无出处则写"通用方法"并给推导 | 编造文献、DOI、链接 |
+| 无网络 | 外部方法只能标“通用方法 + 自推导”，并在 `results/sources.json` 写 `sourceStatus: generic-self-derived` 与真实 `derivationRef`；`knowledge_source` 因外部来源无签名缓存记 SKIP（不是通过），不能补任何联网来源条目 | 编造文献、DOI、链接；把手写缓存当核验 |
 | 无某求解库（如 ortools） | 换 HiGHS/`scipy.optimize`/自写启发式，并在论文注明实现 | 声称用过未安装的库 |
 | 无 GPU / 时间不足 | 前沿方法只写适用性分析，主模型用经典方法 | 把跑不通的模型当主结果 |
 | 分支/子代理不可用 | 主控在本会话直接完成该阶段，门禁标准不变 | 跳过门禁 |
@@ -233,3 +237,159 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 | 英文竞赛论文（如 APMCM） | 正常参与英文 AI 味判定（套话/句首连接词/句式/段落），质量分 ≥80 才过；正文不足 200 词才 SKIP，此时 `--soft ai_taste` 并在摘要注明 | 把 SKIP 当通过，或为了变绿去删别的检查项 |
 
 环境阻断时先报"缺什么 + 已采用的降级方案 + 影响"，其余情况自行判断继续。
+
+## 7. 代码实现层：Python 标准化计算工具包（v1.2.0 新增，v1.3.0 沿用）
+
+> 本层是增量追加的**代码实现层**，位置在原有模型方法论（§3 模型库索引与各篇 M01–M43）之后；原有章节、模型编号、五阶段门禁与审稿逻辑一字未改。
+>
+> 目标只有一个：**把数真实算出来**。论文、表格、图注、摘要中的每个结果都必须由本工具包在本地运行后写入 `求解/结果/*.csv` / `*.xlsx` / `求解/图片/*.png`，再进入 G1 数字注册表；禁止猜值、禁止手算充当运行结果。
+
+### 7.1 位置与文件
+
+- 标准实现：`$SKILL_ROOT/模型库/代码实现层/standard_toolkit.py`
+- 使用说明（输入/输出/示例/红线全文）：`$SKILL_ROOT/模型库/代码实现层/README.md`
+- 最小调用示例：`$SKILL_ROOT/模型库/代码实现层/example_usage.py`
+
+代码文件不在模型库编号内（M01–M43 保持不变），属于独立的「代码实现层」；需要时整目录复制到 `PROJECT_ROOT/求解/` 使用，或在脚本里 `sys.path.insert` 指向该目录。
+
+### 7.2 环境与全局代码头
+
+```bash
+pip install pandas numpy scipy scikit-learn matplotlib seaborn statsmodels pulp openpyxl
+```
+
+```python
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+
+plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Zen Hei"]
+plt.rcParams["axes.unicode_minus"] = False
+```
+
+PuLP 4.x 不再随包提供 CBC：连续型 LP 会自动回退 `scipy.optimize.linprog`（同一 LP，结果一致）；整数/0-1 规划请先 `pip install "pulp>=3.0,<4"`。
+
+### 7.3 标准函数（必须优先调用）
+
+| 模块 | 函数 | 输入 → 输出 |
+|---|---|---|
+| 预处理 | `data_preprocess(df, neg_cols=None)` | 原始 DataFrame + 负向指标 → `(0–1 矩阵, 指标列名)`；均值填补、负向正向化、MinMax |
+| 评价 | `entropy_weight(scaled_matrix)` | 标准化矩阵 → `(权重数组, 信息熵数组)` |
+| 评价 | `topsis(df, neg_cols=None)` | 原始 DataFrame + 负向指标 → `DataFrame[样本, 综合得分, 排名]`，内部强制调用前两个函数 |
+| 预测 | `gm11(x0, predict_step=3)` | 正的一维历史序列 → 长度 `n+step` 的拟合+预测数组 |
+| 预测 | `ols_regression(df, y_col, x_cols=None, *, add_constant=True, cov_type="nonrobust")` | 强制 `statsmodels.api.OLS` → 系数、R²、调整 R²、P 值、F、置信区间、summary |
+| 预测 | `arima_forecast(series, order=(1,1,1), steps=5, *, alpha=0.05)` | 强制 `statsmodels.tsa.arima.model.ARIMA` → 预测值 + 95% 置信区间 |
+| 优化 | `linear_program(c, A_ub, b_ub, A_eq=None, b_eq=None, var_type="Continuous")` | 目标系数 + 不等式/等式约束 → `(最优解, 最优目标值)`；不可行返回 `(None, None)` |
+| 统计 | `descriptive_statistics(df)` | 数值 DataFrame → `describe().T` |
+| 统计 | `correlation_matrix(df, method="pearson")` | Pearson / Spearman 相关系数矩阵 |
+| 统计 | `ttest_independent(a, b, equal_var=False)` | 两组数据 → `t_stat`、`p_value`、`df`、均值、样本量 |
+| 统计 | `cronbach_alpha(df)` | 受访者 × 题项 → Cronbach α |
+| 统计 | `kmo_bartlett(df)` | 样本 × 指标 → KMO、Bartlett 卡方/自由度/P 值（纯 numpy/scipy，不引入 `factor_analyzer`） |
+| 可视化 | `plot_multi_series` / `plot_grouped_bar` / `plot_correlation_heatmap` / `plot_radar` / `plot_sensitivity` | 统一 `dpi=300`、`bbox_inches="tight"`，返回保存路径 |
+| 2026C | `data_quality_table(df, id_col=None)` | 原始表 → 记录数/列缺失率/重复主键表 |
+| 2026C | `kruskal_dunn_holm(df, value_col, group_col)` | 三组连续特征 → Kruskal p + Dunn 成对 + Holm 校正 |
+| 2026C | `effect_size_cliff(df, value_col, group_col)` | 三组 → 每对 Cliff's delta |
+| 2026C | `grouped_cv_indices(groups, n_splits=5)` | 个体/结构分组 → GroupKFold 训练/验证索引 |
+| 2026C | `classification_metrics_table(y_true, y_pred)` | 标签 → accuracy/balanced/macro-F1 + 混淆矩阵/每类 recall |
+| 2026C | `bootstrap_ci(values, statistic=None, n_boot=1000)` | 一维样本 → 估计值 + 95% CI |
+| 2026C | `mcnemar_test(b, c)` | 配对不一致计数 → p 值/统计量/优势比 |
+| 2026C | `fit_decay_curve(distance, fidelity)` | 距离-保真度 → 指数衰减参数/残差/AICc |
+| 2026C | `effectiveness_index(p_response, p_attend, density, radius)` | 四组同长数组 → 通讯有效性指数 |
+| 2026C | `sample_size_proportion(p, margin=0.05, confidence=0.95)` | 比例/边界 → 样本量 |
+| 保存 | `save_excel(results, path)` | 多个 DataFrame → 多 Sheet Excel |
+
+### 7.4 调用示例（完整代码见 `example_usage.py`）
+
+```python
+from standard_toolkit import data_preprocess, entropy_weight, topsis
+
+scaled, cols = data_preprocess(df, neg_cols=["成本", "响应时间"])
+w, e = entropy_weight(scaled)
+ranking = topsis(df, neg_cols=["成本", "响应时间"])
+ranking.to_csv("求解/结果/topsis_ranking.csv", index=False, encoding="utf-8-sig")
+print("指标：", cols)
+print("权重：", w)
+print("信息熵：", e)
+print(ranking.head())
+```
+
+```python
+from standard_toolkit import gm11, ols_regression, arima_forecast, linear_program
+
+gm_full = gm11(np.array([12.0, 14.2, 16.1, 18.5, 20.4, 23.0]), predict_step=3)
+fit = ols_regression(df, y_col="保真度", x_cols=["距离", "风速", "叫声类型"], cov_type="HC3")
+fc = arima_forecast(pd.Series(y, index=dates), order=(1, 1, 1), steps=6)
+sol, obj = linear_program(c=[3, 2], A_ub=[[1, 1], [1, 0], [0, 1]], b_ub=[4, 2, 3])
+print(fit["summary"])
+print(fc)
+print(sol, obj)
+```
+
+### 7.5 调用规则
+
+1. 涉及 C 题数据计算、模型求解、画图时，优先调用本工具包的标准函数；不要另起一套同名逻辑。
+2. 生成代码必须完整可运行，包含导入、函数定义/导入、示例调用、结果打印/保存。
+3. 每个调用处写清输入数据来自哪个文件/表、输出写到哪个文件、字段含义与单位。
+4. 生存分析、GLMM、音频特征、蒙特卡洛、多目标优化等本工具包未覆盖的需求，同样必须用 Python 真实运行；先查官方文档/权威资料，并在 `results/sources.json` 记录来源 URL、访问日期、分级、章节/页码/公式号，不得凭记忆编公式。
+5. 工具包不适合当前数据（强周期、小样本、整数规划等）时，可以换更合适的方案，但必须写明“为什么不适合、换了什么、真实运行结果在哪”，不能猜数交差。
+
+### 7.6 红线禁令（严格执行）
+
+1. **禁止直接输出数值结果**：必须输出可运行代码，由用户本地运行得到真实结果。
+2. **禁止自由编造模型核心计算逻辑**：熵权、TOPSIS、GM(1,1)、OLS、ARIMA、LP、Cronbach α、KMO/Bartlett 必须走标准实现或等价可验证实现。
+3. **禁止使用依赖清单以外的第三方库**：`pandas / numpy / scipy / scikit-learn / matplotlib / seaborn / statsmodels / pulp / openpyxl`。
+4. **禁止省略必要步骤**：缺失值处理、负向指标正向化、归一化、模型前提检验、信度/效度检验、结果保存，缺一不可。
+5. **禁止把 `demo()` 的合成数据当赛题结果**：它只验证依赖与函数可运行，输出不得写进论文。
+
+### 7.7 自检
+
+```bash
+cd "$SKILL_ROOT/模型库/代码实现层/"
+python standard_toolkit.py
+```
+
+本机依赖齐全时生成 `toolkit_demo_output/`（五类图 + CSV + Excel）并打印函数摘要；不通过先修环境，不要直接进入正式求解。
+
+### 7.8 知识来源登记与核验（v1.3.0 新增）
+
+`results/sources.json` 是知识条目的唯一登记表。最小条目：
+
+```json
+{
+  "key": "breiman2001",
+  "type": "model",
+  "statement": "随机森林通过自助采样与随机特征子空间降低方差",
+  "source": {
+    "grade": "A",
+    "kind": "doi",
+    "doi": "10.1023/A:1010933404324",
+    "title": "Random Forests",
+    "authorOrOrg": "Breiman, L.",
+    "year": 2001,
+    "accessed": "2026-11-20",
+    "locator": "Section 3, Eq. (4), pp. 12-18"
+  },
+  "paperRefs": ["eq:classify"]
+}
+```
+
+通用方法/自推导条目改为：
+
+```json
+{
+  "key": "mcnemar_generic",
+  "type": "formula",
+  "statement": "McNemar 配对卡方只用不一致对 b/c",
+  "sourceStatus": "generic-self-derived",
+  "derivationRef": "求解/模型推导/问题3_数学推导.md#2-mcnemar",
+  "paperRefs": ["eq:mcnemar"]
+}
+```
+
+- 论文中每个 `\label{eq:...}` 必须被某个条目的 `paperRefs` 覆盖；漏一个即 `knowledge_source=FAIL`。有公式却完全没有 `results/sources.json` 也直接 FAIL，不是 SKIP。
+- A/B 级来源：先 `python scripts/verify_sources.py 2026C --root .` 生成 `results/source_verification.json`，门禁才可能 PASS；无缓存记 SKIP。
+- B 级必须给 `source.crosscheckKeys`，且交叉条目必须是已核验的 A 级；缺则 FAIL。
+- 黑名单域名（CSDN/知乎/简书/公众号/百科/二手转载等）命中即 FAIL，配置在 `values/source_grades.json`，不要改脚本。
+- 手写 `source_verification.json`、伪造 `bodySha256`、把 `verified=true` 写在 bib 里，均不能通过；缓存由本机密钥签名，密钥默认 `~/.dsh/ultramath/source_verify.key`。

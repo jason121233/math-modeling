@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "1.3.0",
+  "submissionDate": "2026-11-26",
+  "entries": [
+    {
+      "key": "breiman2001",
+      "type": "model",
+      "statement": "随机森林用自助采样与随机特征子空间降低方差，适用于中小样本非线性分类。",
+      "critical": true,
+      "source": {
+        "grade": "A",
+        "kind": "doi",
+        "doi": "10.1023/A:1010933404324",
+        "title": "Random Forests",
+        "authorOrOrg": "Breiman, L.",
+        "year": 2001,
+        "accessed": "2026-11-20",
+        "locator": "Section 3, Eq. (4), pp. 12-18"
+      },
+      "paperRefs": ["eq:classify"],
+      "citeKey": "breiman2001",
+      "paperTerms": ["随机森林", "random forest"]
+    },
+    {
+      "key": "mcnemar_generic",
+      "type": "formula",
+      "statement": "McNemar 配对卡方只使用不一致对 b/c，检验配对条件下响应比例是否变化。",
+      "critical": true,
+      "sourceStatus": "generic-self-derived",
+      "derivationRef": "求解/模型推导/问题3_数学推导.md#2-mcnemar",
+      "paperRefs": ["eq:mcnemar"],
+      "paperTerms": ["McNemar", "配对检验"]
+    },
+    {
+      "key": "white_paper_clue",
+      "type": "reference",
+      "statement": "某机构白皮书给出生态声学监测的布点经验，只能作为线索。",
+      "critical": false,
+      "source": {
+        "grade": "B",
+        "kind": "url",
+        "url": "https://www.researchgate.net/publication/000000000_Bioacoustic_Monitoring_White_Paper",
+        "title": "Bioacoustic Monitoring White Paper",
+        "authorOrOrg": "Example Institute",
+        "year": 2024,
+        "accessed": "2026-11-20",
+        "locator": "Section 2.1, p. 7",
+        "crosscheckKeys": ["breiman2001"]
+      },
+      "paperRefs": [],
+      "citeKey": "example2024"
+    }
+  ]
+}

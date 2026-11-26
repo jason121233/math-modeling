@@ -11,7 +11,9 @@
 * 数字引用 ``[n]`` 越界 = 0；
 * 每千字（中文按字、英文按词）引用数 >= ``minDensityPer1000``；
 * 文献里的访问日期不得晚于提交日期；有访问日期但没给提交日期时记 SKIP，
-  不能当作通过。
+  不能当作通过；
+* 带 DOI/URL 的外部文献必须匹配 ``verify_sources.py`` 的签名缓存（HTTP 200、
+  A/B 落地页、响应体哈希完整）；无缓存 SKIP，unsigned/字段不全/黑名单 FAIL。
 """
 
 from __future__ import annotations
@@ -38,6 +40,14 @@ from .common import (
     strip_tex_code_blocks,
     strip_tex_comments,
     strip_tex_non_content,
+)
+from .source_verify import (
+    CACHE_NAMES,
+    classify_url,
+    date_in_future,
+    load_grade_config,
+    load_verification_cache,
+    record_matches,
 )
 
 # ── 文献表解析 ──────────────────────────────────────────────
@@ -357,69 +367,8 @@ def _submission_date(
 def _cache_paths(problem_dir: Path, paper_dir: Path) -> list[Path]:
     paths: list[Path] = []
     for base in (problem_dir, paper_dir):
-        paths.extend(base / name for name in _CACHE_NAMES)
-        paths.extend(base / "审稿" / name for name in _CACHE_NAMES)
+        paths.extend(base / name for name in CACHE_NAMES)
     return paths
-
-
-def _cache_record(raw: Any) -> dict[str, str] | None:
-    if not isinstance(raw, dict):
-        return None
-    doi = str(raw.get("doi") or "").strip().lower()
-    url = str(raw.get("url") or raw.get("link") or "").strip()
-    fetched_raw = next((raw.get(key) for key in _CACHE_FETCH_KEYS if raw.get(key)), "")
-    hash_raw = next((raw.get(key) for key in _CACHE_HASH_KEYS if raw.get(key)), "")
-    if not (doi or url) or not fetched_raw or not hash_raw:
-        return None
-    fetched = _parse_date(str(fetched_raw)[:10])
-    if fetched is None:
-        return None
-    hash_match = _SHA256_RE.search(str(hash_raw))
-    if hash_match is None:
-        return None
-    return {
-        "doi": doi.removeprefix("doi:").strip(),
-        "url": url.rstrip(".,;）)"),
-        "fetched": fetched.isoformat(),
-        "sha256": hash_match.group(0).lower(),
-    }
-
-
-def _iter_cache_records(payload: Any) -> Iterable[dict[str, str]]:
-    if isinstance(payload, list):
-        for item in payload:
-            record = _cache_record(item)
-            if record:
-                yield record
-    elif isinstance(payload, dict):
-        for key in ("entries", "references", "citations", "verified"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                for item in value:
-                    record = _cache_record(item)
-                    if record:
-                        yield record
-        for key, value in payload.items():
-            if isinstance(value, dict):
-                merged = dict(value)
-                if key.lower().startswith("10.") and "doi" not in merged:
-                    merged["doi"] = key
-                record = _cache_record(merged)
-                if record:
-                    yield record
-
-
-def _load_verified_refs(problem_dir: Path, paper_dir: Path) -> list[dict[str, str]]:
-    records: list[dict[str, str]] = []
-    for path in _cache_paths(problem_dir, paper_dir):
-        if not path.is_file():
-            continue
-        try:
-            payload = json.loads(read_text(path))
-        except (OSError, ValueError):
-            continue
-        records.extend(_iter_cache_records(payload))
-    return records
 
 
 def _normalize_ref(ref: str) -> tuple[str, str]:
@@ -433,22 +382,12 @@ def _normalize_ref(ref: str) -> tuple[str, str]:
     return "doi", text.lower()
 
 
-def _cache_covers(ref: str, records: list[dict[str, str]], submission: date | None) -> bool:
+def _cache_record_for(ref: str, records: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     kind, value = _normalize_ref(ref)
-    for record in records:
-        fetched = _parse_date(record["fetched"])
-        if fetched is None or fetched > date.today():
-            continue
-        if submission is not None and fetched > submission:
-            continue
-        if kind == "doi":
-            if record["doi"] and (record["doi"] == value or record["doi"] in value):
-                return True
-        else:
-            record_url = record["url"].rstrip("/").lower()
-            if record_url and (record_url == value or record_url in value or value in record_url):
-                return True
-    return False
+    for record in records.values():
+        if record_matches(record, url=value if kind == "url" else "", doi=value if kind == "doi" else ""):
+            return record
+    return None
 
 
 def _external_refs(entries: list[BibEntry]) -> list[str]:
@@ -465,6 +404,7 @@ def check_citations(
     paper_dir: Path,
     thresholds: dict[str, Any] | None = None,
     submission_date: str | date | None = None,
+    key_file: str | Path | None = None,
 ) -> dict[str, Any]:
     """G3 引用闸门（返回 ``id=citations`` 的检查结果）。"""
     main = (paper_dir / "论文.tex").resolve()
@@ -532,18 +472,66 @@ def check_citations(
         issues.append(submission_error)
 
     # DOI/URL 只能证明“长得像文献”，不能证明文献真实存在。作者在 bib 里写
-    # verified=true 只是自证；只有本地缓存同时记录 DOI/URL、抓取时间、响应哈希
-    # 时才可视为已核验，否则一律 SKIP。
+    # verified=true 只是自证；缓存必须由 scripts/verify_sources.py 联网抓取并
+    # 用本机密钥签名。签名有效且 HTTP 200/分级合法才 PASS；缓存缺失只能 SKIP；
+    # 缓存字段不全或签名无效直接 FAIL，防止手写 sha256 自证。
     external_refs = _external_refs(entries)
-    verified_cache = _load_verified_refs(problem_dir, paper_dir)
-    unverified_refs = [
-        ref for ref in external_refs if not _cache_covers(ref, verified_cache, submission)
-    ]
-    if unverified_refs:
-        soft_issues.append(
-            f"含 {len(unverified_refs)} 个 DOI/URL 未本地核验（缺 DOI/URL+抓取时间+响应哈希缓存），"
-            f"需人工复核（示例: {unverified_refs[0]}）"
-        )
+    unverified_refs = list(external_refs)
+    verified_external = 0
+    if external_refs:
+        try:
+            grades = load_grade_config(thresholds)
+        except (OSError, ValueError) as error:
+            issues.append(f"来源分级配置不可用: {error}")
+            grades = {}
+        cache = load_verification_cache(_cache_paths(problem_dir, paper_dir), thresholds, key_file)
+        if cache["exists"] and not cache["valid"]:
+            issues.append("核验缓存不合法: " + "; ".join(cache["issues"][:3]))
+        remaining: list[str] = []
+        for ref in external_refs:
+            kind, value = _normalize_ref(ref)
+            if kind == "url" and grades:
+                grade, domain = classify_url(value, grades)
+                if grade == "BLACKLIST":
+                    issues.append(f"外部文献命中黑名单域名 {domain}: {value}")
+                    continue
+            record = _cache_record_for(ref, cache.get("records", {}))
+            if record is None:
+                remaining.append(ref)
+                continue
+            if record.get("errorKind") == "network":
+                remaining.append(ref)
+                continue
+            if record.get("errorKind"):
+                issues.append(f"外部文献核验失败 {ref}: {record.get('error')}")
+                continue
+            try:
+                http_status = int(record.get("httpStatus"))
+            except (TypeError, ValueError):
+                issues.append(f"外部文献缓存 httpStatus 非法: {ref}")
+                continue
+            if http_status != 200:
+                issues.append(f"外部文献 HTTP {http_status}，不是 200: {ref}")
+                continue
+            observed = str(record.get("observedGrade") or "").strip().upper()
+            if observed not in {"A", "B"}:
+                issues.append(f"外部文献落地页分级不在 A/B: {ref}（{observed or '空'}）")
+                continue
+            if grades and record.get("finalUrl"):
+                final_grade, final_domain = classify_url(str(record.get("finalUrl")), grades)
+                if final_grade == "BLACKLIST":
+                    issues.append(f"外部文献落地页命中黑名单域名 {final_domain}: {ref}")
+                    continue
+            if date_in_future(record.get("fetchedAt"), submission):
+                issues.append(f"外部文献核验抓取时间晚于提交日期: {ref}")
+                continue
+            verified_external += 1
+        unverified_refs = remaining
+        if remaining:
+            soft_issues.append(
+                f"含 {len(remaining)} 个 DOI/URL 未本地核验（无有效签名缓存）；"
+                f"G3 记 SKIP 需人工复核（示例: {remaining[0]}）"
+            )
 
     minimum_density = float(get_threshold(thresholds, "citations", "minDensityPer1000", 1.5))
     citation_occurrences = key_occurrences + numeric_occurrences
@@ -551,6 +539,9 @@ def check_citations(
     if units >= 200 and density < minimum_density:
         issues.append(f"引用密度 {density:.2f}/千字（低于 {minimum_density:g}）")
     density_note = f"正文过短（{units} 字/词），引用密度未判定" if units < 200 else ""
+    if density_note:
+        # 短正文不能判 PASS：密度没算，等价于“未验证”，必须降级为 SKIP。
+        soft_issues.append(density_note)
 
     submission, submission_error = _submission_date(thresholds, submission_date)
     if submission_error:
@@ -591,6 +582,7 @@ def check_citations(
         "citation_occurrences": citation_occurrences,
         "density_per_1000": round(density, 3),
         "external_unverified": len(unverified_refs),
+        "external_verified": verified_external,
     }
 
 

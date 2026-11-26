@@ -1,5 +1,132 @@
 # Changelog
 
+## 1.3.0 (2026-11-26)
+
+本版按《ultramath-知识权威化改造提示词.md》补“知识本身真实性与出处”层，版本升 1.3.0。不新增模型库、不改 M01–M43 编号、不改五阶段流程。
+
+### 新增知识来源门（`knowledge_source`）
+
+- `verify_all._CHECK_IDS` 新增 `knowledge_source`（第 11 项；2026C 另加领域门共 12 项）。
+- `results/sources.json`（或 `求解/模型推导/知识来源登记.json`）登记模型/公式/参数/统计量/数据口径；关键条目缺来源且未显式标 `generic-self-derived` → FAIL。
+- 通用方法/自推导必须给真实存在的 `derivationRef`；论文每个 `\label{eq:...}` 必须被 `paperRefs` 覆盖。
+- A/B 级域名与黑名单移入 `values/source_grades.json`，脚本不硬编码；黑名单命中 FAIL；B 级缺 A 级 `crosscheckKeys` FAIL；arXiv/bioRxiv/medRxiv 必须显式 `preprint: true`。
+- 外部 A/B 来源必须有 `scripts/verify_sources.py` 生成的签名缓存：HTTP 200、`finalUrl`、`title`、`publisher`、`contentType`、`bodySha256`、`bodyBytes`、`fetchedAt`、`grade`/`observedGrade` 齐全；无缓存 SKIP，字段不全/手写哈希/签名无效/HTTP 非 200/DOI 未落地 FAIL。
+- 签名密钥默认 `~/.dsh/ultramath/source_verify.key`（0600），可用 `ULTRAMATH_SOURCE_KEY_FILE` 或 `knowledgeSource.keyFile` 覆盖；项目内手写缓存无法伪造签名。
+- `citations` 同步收紧：带 DOI/URL 的文献必须有同一套签名缓存才 PASS；无缓存 SKIP，unsigned/字段不全 FAIL；`verified=true` 自证仍无效。
+
+### 规则文档与交付物
+
+- `SKILL.md`：§2.1 新增 R8“知识来源同文献一样未核验不写”；§2.2 自检扩到 13 问；Phase 1 门禁要求同步登记；§4/§6/§7.5 补知识来源动作；新增 §7.8 登记与核验说明。
+- `skills/模型库/写作-参考文献与引用规范.md`（M30）：新增 A/B/黑名单分级、知识条目登记表字段、A 级 DOI 与通用自推导示例、无网合规写法。
+- 新增 `docs/知识来源核验使用说明.md`、`docs/sources.example.json`、`values/source_grades.json`、`scripts/verify_sources.py`、`scripts/check_knowledge_source.py`、`scripts/review_loop/source_verify.py`、`scripts/review_loop/knowledge_source.py`。
+
+### 测试范围收窄到 2026C
+
+- `bench_apmcm.py --self-test` 只跑 `minimal-ok/2026C` 与 `typical-defect/2026C`；2023B 夹具保留为向后兼容，不再进入默认自检。
+- 2026C 合规夹具补 `results/sources.json` 与四份 `求解/模型推导/问题X_数学推导.md`；2023B 合规夹具补两份通用自推导登记，保持旧夹具判定不回归。
+- 2026C 基准：合规 100.0 / 缺陷 23.8，分差 76.2。
+
+### 回归
+
+- `npm run check` **58 项 OK / 0 FAIL / 0 SKIP**；`npm test` **48/48 pass**；`python3 -m unittest discover -s scripts/tests -p 'test_*.py'` **324 tests OK**；`minimal-ok/2026C` 12 项全 PASS；`minimal-ok/2023B` 11 项全 PASS；`typical-defect` 仍 FAIL。
+- 已知限制：知识门证明“来源可解析、分级合法、公式有登记”，不证明论文对来源的理解一定正确；教材/纸质标准只能显式标 `not-externally-verified`；无网时外部来源整门 SKIP，不得当 PASS。
+
+## 1.2.2 (2026-11-26)
+
+本版针对 1.2.1 全量化测试报告中的 3 条 P0 假绿通道与 2026C 关键缺口，只修门禁与夹具，不新增模型库、不改 M01–M43 编号、不改五阶段流程。
+
+### 安全修复（P0）
+
+- **P0-1 领域门检查论文内容**：`check_2026c` 新增 `2026c_paper`，从 `论文/论文.tex` 及其 `\input` 子文件提取正文，要求题目核心词 + Q1–Q4 每组至少 2 个领域词、合计至少 8 个；只交充电桩论文、C 题关键词 0 次的夹具不再 `domain_2026c=PASS`。39 项清单同时要求每项 ID 后有说明/锚点，`- [x] Q1-01` 这种只有 ID 的勾选判 FAIL。
+- **P0-2 code 门要求全量重写**：影子运行前记录 `结果/图片` 下全部 CSV/JSON/图片的内容哈希、mtime 与大小；运行后要求每个原产物都被脚本重写，未重写或只改手工文件判 FAIL；JSON 每个顶层键与嵌套键都必须由脚本写出，`params` 不再豁免；产物比对覆盖全部原产物，不只 changed 集合。2026C 夹具脚本已同步改为一次生成 10 张结果表、15 个注册键和 2 张图。
+- **P0-3 compile 门重编**：`verify_all.check_compile` 不再只读旧 `论文.log`。有 `论文.tex` 时用 `xelatex -output-directory <tmp>` 连编两遍，`TEXINPUTS` 当前目录优先 + 模板目录兜底；日志错误、未定义引用、缺字直接 FAIL。无 xelatex 时：旧 log 早于 tex 判 FAIL，否则记 SKIP，绝不 PASS。旧 log 冒充与删 xelatex 攻击均已复跑为 FAIL/SKIP。
+
+### 关键修复（P1）
+
+- **跨表链式校验**：新增 `scripts/review_loop/chain.py` 与 `scripts/check_chain.py`，并接入 `check_2026c` 的 `2026c_chain`：`call_type` 枚举不足 3 类、多表 `trial/个体` 主键无交集、保真度/阈值/有效性越界、距离/半径非数值均 FAIL。断链工作区不再 domain PASS。
+- **图门死代码与变量名**：`check_figures` 的 AST 扫描只走可达分支，`if False: savefig(...)` 不再算保存证据；支持 `FIG = Path("图片") / "fig1.png"` 这类变量名/路径拼接，并要求 savefig 参数包含目标图名，假 savefig 与工具脚本误判减少。
+- **影子运行只读兼容**：复制工作区后先把副本文件/目录补写权限，运行结束恢复原 mode；只读源目录不再让脚本必然失败。
+- **模板编译修复**：`生态声学_写作模板.tex` 的 `\caption{{{个体/叫声类型}}}` 改为 `{{个体/叫声类型}}`，`APMCM_English.tex` 的 `\date{{{date}}}` 改为 `{{date}}`，消除占位替换后的 `Extra }, or forgotten \endgroup`。
+- **占位图补齐**：模板引用的 `求解/问题1/图片/梅尔频谱.png`、`问题4/Pareto前沿.png`、`问题3/KM曲线.png` 增加 300 dpi 占位图，开箱编译不再因缺图失败。
+- **2026C 工具函数**：`standard_toolkit.py` 增补数据质量表、Kruskal–Dunn–Holm、Cliff's delta、GroupKFold、分类指标/混淆矩阵、bootstrap CI、McNemar、指数衰减拟合、有效性指数、比例样本量等函数；新增 `requirements-2026c.txt` 标注 librosa/lifelines/dtw-python/shap/pymc 可选依赖。
+
+### 口径修复（P2）
+
+- 大表 >20 MB 不再静默跳过，记录为 `table_errors` 并让领域门 FAIL。
+- Q1/Q2/Q4 关键指标全为 0 时判 FAIL，防“全 0 结果”通过。
+- 数字门 `{{key}}` 括号闭合只在确实存在占位时检查，TeX 正常嵌套花括号不再误报。
+- 图注 `savefig` 参数与文件名不一致时扣分，不再只看“是否存在 savefig”。
+
+### 回归
+
+- `npm run check`：58 项 OK / 0 FAIL / 0 SKIP。
+- Python：310 tests OK；Node：48/48。
+- `minimal-ok/2023B` 门禁 20/20；`minimal-ok/2026C` 11 项全 PASS（domain 内含 paper/Q1–Q4/chain/checklist 子检查）；`typical-defect` 仍 FAIL；bench 合规 100.0 / 缺陷 25.9，分差 74.1。
+- 2026C 夹具已重写为企鹅回放主题：论文《企鹅回放叫声的个体判别、声学保真度与通讯有效性》，脚本一次生成全部表格/注册键/图片。
+
+## 1.2.1 (2026-11-26)
+
+本版是 **1.2.0 的 patch 版本**，只修门禁漏洞与误判，不新增模型库、不改 M01–M43 编号、不改五阶段流程、不改论文/审稿结构。
+
+### 安全修复（P0）
+
+- **code 门真实执行**：递归收集 `求解/**/*.py`，先做 AST 证据检查（输入读取、数值/模型运算、结果输出），再把工作区复制到临时目录逐个运行；纯字面量写文件、只 `print`、不读附件、无运算的脚本不再 PASS。
+- **产物三方比对**：影子运行只比对脚本实际改写的 `结果/图片` 文件；CSV 按行/列/数值容差比对，JSON 按脚本写出的键值比对（允许注册表保留额外手填参数），图片核对存在与非空。手改 CSV、夹带论文/注册表没有的数值会被 code 门拦住。
+- **引用门不再本地自证**：外部 DOI/URL 一律 SKIP；`citation_verification.json` 只作为人工复核材料，不能把本地伪造缓存当 PASS；DOI/URL 缓存匹配改为规范化后精确相等，禁止前缀覆盖。
+- **数值 finite 校验**：领域门 `_as_float` 拒绝 NaN/Inf，并补齐 Q1–Q4 的取值/非负范围；非法数值不再当有效结果。
+
+### 门禁修复（P1）
+
+- **指标族匹配**：正文有明确指标名（准确率/召回率/F1 等）而注册 key 是 `q1.score` 这类中性名时，不再放行；跨族（召回率 vs accuracy）继续拦截。
+- **列名短别名**：1–2 字符别名（如 `or`）要求整列名精确匹配，不再命中 `color`；Q3 McNemar 只认表头或独立检验列，备注自由文本不算。
+- **日志错误行**：`check_latex_log` 的 `^!` 改为 `^\s*!`，缩进的 `!` 错误行不再漏报；GBK 日志按 UTF-8 → GB18030 → GBK 解码，解码失败显式 FAIL。
+- **绘图源码证据**：`check_figures` 改为 AST 扫描真实 `savefig/save_figure/text_xy` 调用，注释/普通字符串里的 `savefig`、图名不算；图名必须出现在真实保存调用的参数里。
+
+### 口径修复（P2）
+
+- 占位词表补充 `待完善/待定稿/后续补充/请补充/placeholder/???/【】` 等变体；全角数字、中文“百分之…/千分之…”数字归一化后再进数字门。
+- 代码脚本递归收集到任意层，嵌套 `工具/bad.py` 的语法错误也会被捕获。
+- DPI 不再只信 PNG 元数据：像素尺寸低于 600×400 时，300 DPI 记 0 分并提示尺寸与 DPI 不匹配。
+- 短正文（<200 字/词）引用密度不再判 PASS，改记 SKIP；`manual` 大表不再等价 PASS，转人工复核（SKIP）。
+- 裸 `%`（未转义）在数字门前先保护为 `\%`，`0.85` ↔ `85%` 口径可正确换算；注册表标量只接受纯数字/百分数，禁止从句子中抠第一个数字。
+
+### 回归
+
+- `npm run check`：58 项 OK / 0 FAIL / 0 SKIP。
+- Python：310 tests OK；Node：48/48。
+- 合规夹具 `minimal-ok/2023B` 门禁 20/20，`minimal-ok/2026C` 11 项全 PASS（domain 内含 paper/Q1–Q4/chain/checklist 子检查）；`typical-defect` 仍 FAIL。
+- 1.2.0 对抗测试的 D1–D11、T1b/T1c/T6、N1–N9 已复跑为 FAIL/SKIP，旧 R1–R10 回归未复发。
+
+## 1.2.0 (2026-11-26)
+
+本版为 **1.1.x 的下一个 minor 版本**，在原模型方法论之后新增独立「代码实现层：Python 标准化计算工具包」；原有 SKILL.md 章节、M01–M43 模型库编号、五阶段门禁、审稿与数字门禁全部保留，仅追加。
+
+### 新增
+
+- **feat(code-layer)**: 新增 `skills/模型库/代码实现层/`，含 `README.md`、`standard_toolkit.py`、`example_usage.py`。标准函数覆盖：
+  - 预处理：`data_preprocess`（缺失均值填充、负向正向化、MinMax）；
+  - 评价：`entropy_weight`、`topsis`（熵权 + TOPSIS，强制复用前两步）；
+  - 预测：`gm11`、`ols_regression`（statsmodels OLS，输出系数/R²/调整 R²/P 值/F/置信区间）、`arima_forecast`（statsmodels ARIMA，输出预测值 + 95% 置信区间）；
+  - 优化：`linear_program`（PuLP + CBC；PuLP 4.x 连续型自动回退 scipy，整数型提示安装 `pulp>=3.0,<4`）；
+  - 统计：描述统计、Pearson/Spearman、独立样本 t 检验、Cronbach α、KMO + Bartlett（纯 numpy/scipy，不引入 `factor_analyzer`）；
+  - 可视化：多系列折线、分组柱状、相关性热力图、多指标雷达、灵敏度折线；统一 `dpi=300`、`bbox_inches="tight"`；
+  - 保存：多 Sheet Excel。
+- **feat(skill)**: `SKILL.md` 末尾追加 §7「代码实现层：Python 标准化计算工具包（v1.2.0 新增）」，写清环境、函数表、调用示例、调用规则与五条红线；不改动任何原有章节。
+- **feat(selftest)**: `standard_toolkit.py` 末尾 `demo()` 用合成数据跑通全链路并生成 `toolkit_demo_output/`（五类图 + CSV + Excel）；`example_usage.py` 用赛题 CSV 演示完整调用。
+
+### 口径
+
+- 论文/表格/图注/摘要中的结果必须先由工具包在本地运行，写入 `求解/结果/`，再进入 `results/numbers.json` 或 `求解/**/冻结数字.json`；禁止猜值、禁止手算充当运行结果。
+- 只使用清单内依赖：`pandas / numpy / scipy / scikit-learn / matplotlib / seaborn / statsmodels / pulp / openpyxl`。
+- 代码层不占 M01–M43 编号，避免破坏现有论文引用与索引契约。
+
+### 升级提示
+
+- 版本载体已统一为 **1.2.0**：`package.json`、`package-lock.json` 两处、`dsh.plugin.json`、`values/thresholds.json`、5 个 `preset.yml`。
+- 从 1.1.x 升级不需要迁移既有产物；新增模块按需复制到 `PROJECT_ROOT/求解/` 使用。
+- 自检：`cd skills/模型库/代码实现层 && python standard_toolkit.py`。
+
+
 ## 1.1.2 (2026-11-26)
 
 本版针对 1.1.1 的对抗性测试修复 P0/P1/P2 假绿：领域门不再只认表头、引用门不再信任 `verified=true` 自证、`--allow-missing` 不能豁免 `code`，并收紧标题节点、编译日志、数字指标窗口、领域门触发、图表源码映射与近空白、占位门和 0 字节产物。

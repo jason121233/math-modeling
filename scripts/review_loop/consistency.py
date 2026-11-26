@@ -347,15 +347,14 @@ def _flatten_numbers(node: Any, prefix: str, out: dict[str, float]) -> None:
             out[prefix] = float(text.replace(",", ""))
 
 
-def _check_table_stamps(raw: str, filename: str, minimum: int) -> list[str]:
+def _check_table_stamps(raw: str, filename: str, minimum: int) -> tuple[list[str], list[str]]:
     """数字表格必须声明来源：要么 frozen-source + sha256，要么显式 manual。
 
-    表格是"重算后最容易忘"的产物——q2.py 重跑、表没重新生成，旧行就留在
-    论文里。要求作者对大表做一次显式选择：可溯源（哈希会校验）或承认手填。
-    计数前先剥掉 ``\\label{tab:2024}``、``\\includegraphics{...v2.png}`` 这类命令参数：
-    它们不是表格里的数据。
+    manual 只表示“承认手填”，不能等价于 PASS：它进入人工复核清单，本门返回
+    SKIP；不声明来源的大表仍然 FAIL。
     """
     issues: list[str] = []
+    manual_tables: list[str] = []
     for match in _TABLE_BLOCK.finditer(raw):
         body = _normalize(_clean(match.group(1)))
         count = len(_CLAIM_NUMBER.findall(strip_tex_non_content(body)))
@@ -369,7 +368,9 @@ def _check_table_stamps(raw: str, filename: str, minimum: int) -> list[str]:
             issues.append(
                 f"{filename}:{line} 表格含 {count} 个数字但未声明 frozen-source（重算后易残留旧行）"
             )
-    return issues
+        elif has_manual and not has_hash:
+            manual_tables.append(f"{filename}:{line} 含 {count} 个数字，manual 需人工核对来源")
+    return issues, manual_tables
 
 
 def _check_claims(workspace: Path, paper_dir: Path) -> list[str]:
@@ -457,6 +458,7 @@ def check_consistency(
     root = Path(workspace) if workspace else paper_dir.parent
 
     issues: list[str] = []
+    manual_tables: list[str] = []
     for path in files:
         try:
             raw = read_text(path)
@@ -468,11 +470,15 @@ def check_consistency(
         issues += _check_arithmetic(text, path.name, tolerance)
         issues += _check_sources(paper_dir, raw, path.name)
         issues += _check_quotes(raw, path.name, quote_minimum)
-        issues += _check_table_stamps(raw, path.name, table_minimum)
+        table_issues, table_manual = _check_table_stamps(raw, path.name, table_minimum)
+        issues += table_issues
+        manual_tables += table_manual
     issues += _check_claims(root, paper_dir)
 
-    status = "FAIL" if issues else "PASS"
+    status = "FAIL" if issues else ("SKIP" if manual_tables else "PASS")
     detail = f"跨位置一致性 {len(issues)} 处冲突" if issues else "绝对化措辞/区间算术/生成物溯源/引文/claim 映射/表格溯源六类均未命中"
+    if not issues and manual_tables:
+        detail = "manual 表需人工复核: " + "; ".join(manual_tables[:3])
     if issues:
         detail += ": " + "; ".join(issues[:3])
         if len(issues) > 3:

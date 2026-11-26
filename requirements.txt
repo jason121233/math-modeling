@@ -17,3 +17,11 @@
 PyMuPDF>=1.23      # calibrate.py 的 PDF 文本提取（import fitz）；可用 pdfplumber/PyPDF2 替代
 Pillow>=9.0        # 仅 check_figures 需要：读取 PNG 尺寸 / DPI / 背景采样
 numpy>=1.24        # 仅 check_figures 需要：像素统计与分位数
+
+# ── 2026C 生态声学可选依赖（默认不装；需要音频特征/生存模型/DTW/归因/贝叶斯时再装） ──
+# python -m pip install -r requirements-2026c.txt
+# librosa>=0.10       # 梅尔频谱 / MFCC / 音频读取
+# lifelines>=0.29     # Kaplan-Meier / Cox / 随机效应生存
+# dtw-python>=1.5     # 动态时间规整
+# shap>=0.44          # 特征归因
+# pymc>=5.0           # 贝叶斯分层模型（较重，按需）

@@ -35,6 +35,7 @@ v0.7.4 修复:
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 import re
 import sys
@@ -119,6 +120,11 @@ def check_dpi(filepath: str, min_dpi: float = 300) -> dict:
         meets_partial = dpi_x + 0.5 >= DPI_PARTIAL_CREDIT
         score = 2.0 if meets_min else (1.0 if meets_partial else 0)
         issues = [] if meets_min else [f"DPI={dpi_x:.0f} < {min_dpi:g}"]
+        # DPI 只是元数据，可被改；尺寸过小说明物理尺寸不可能支撑 300 DPI。
+        if width < MIN_WIDTH or height < MIN_HEIGHT:
+            meets_min = False
+            score = 0
+            issues.append(f"像素尺寸 {width}×{height} 过小, 与 {dpi_x:.0f} DPI 不匹配")
         return {
             "dpi_x": round(dpi_x, 1),
             "dpi_y": round(float(dpi[1]), 1) if len(dpi) > 1 else round(dpi_x, 1),
@@ -163,6 +169,144 @@ def check_dimensions(filepath: str) -> dict:
         return {"width": 0, "height": 0, "score": 0, "issues": [f"无法读取尺寸: {error}"]}
 
 
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = _call_name(node.value)
+        return f"{parent}.{node.attr}" if parent else node.attr
+    return ""
+
+
+def _string_constants(node: ast.AST, constants: dict[str, str] | None = None) -> list[str]:
+    """展开字符串常量、模块级变量、Path(...) 与 / 拼接，拒绝只认裸字符串。"""
+    constants = constants or {}
+    values: list[str] = []
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        values.append(node.value)
+    elif isinstance(node, ast.Name):
+        if node.id in constants:
+            values.append(constants[node.id])
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        for side in (node.left, node.right):
+            values.extend(_string_constants(side, constants))
+    elif isinstance(node, ast.Call):
+        name = _call_name(node.func)
+        if name.split(".")[-1] in {"Path", "joinpath", "join"}:
+            for arg in node.args:
+                values.extend(_string_constants(arg, constants))
+        for keyword in node.keywords:
+            values.extend(_string_constants(keyword.value, constants))
+    elif isinstance(node, ast.JoinedStr):
+        for value in node.values:
+            values.extend(_string_constants(value, constants))
+    elif isinstance(node, ast.FormattedValue):
+        values.extend(_string_constants(node.value, constants))
+    return values
+
+
+def _collect_string_constants(tree: ast.AST) -> dict[str, str]:
+    constants: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    strings = _string_constants(node.value)
+                    if strings:
+                        constants[target.id] = strings[-1]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            strings = _string_constants(node.value) if node.value is not None else []
+            if strings:
+                constants[node.target.id] = strings[-1]
+    return constants
+
+
+def _reachable_nodes(tree: ast.AST) -> list[ast.AST]:
+    """排除 if False:/while False: 等编译期死代码；常量条件只走真分支。"""
+    reachable: list[ast.AST] = []
+
+    def visit(node: ast.AST) -> None:
+        reachable.append(node)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Module)):
+            for child in node.body:
+                visit(child)
+        elif isinstance(node, ast.If):
+            truth = None
+            if isinstance(node.test, ast.Constant) and isinstance(node.test.value, bool):
+                truth = node.test.value
+            branch = node.body if truth is not False else node.orelse
+            for child in (node.body if truth is True else node.orelse if truth is False else node.body + node.orelse):
+                visit(child)
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            for child in node.body + node.orelse:
+                visit(child)
+        elif isinstance(node, ast.Try):
+            for child in node.body + node.orelse + node.finalbody:
+                visit(child)
+            for handler in node.handlers:
+                for child in handler.body:
+                    visit(child)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for child in node.body:
+                visit(child)
+        elif isinstance(node, ast.IfExp):
+            truth = None
+            if isinstance(node.test, ast.Constant) and isinstance(node.test.value, bool):
+                truth = node.test.value
+            for child in ([node.body] if truth is True else [node.orelse] if truth is False else [node.body, node.orelse]):
+                visit(child)
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            for child in node.generators:
+                visit(child.iter)
+                for condition in child.ifs:
+                    visit(condition)
+            if isinstance(node, ast.DictComp):
+                visit(node.key); visit(node.value)
+            else:
+                visit(node.elt)
+        else:
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+
+    visit(tree)
+    return reachable
+
+
+def _py_ast_info(paths: list[str]) -> dict:
+    """只认真实调用：注释/普通字符串里的 savefig、图名不算证据。"""
+    info = {
+        "save_names": set(),
+        "has_axis_labels": False,
+        "has_heatmap": False,
+        "has_value_labels": False,
+    }
+    save_calls = {"savefig", "save_figure", "save_fig", "to_png", "write_png", "imsave"}
+    label_calls = {"set_xlabel", "set_ylabel", "xlabel", "ylabel", "set_title", "title", "text_xy", "draw_text", "suptitle"}
+    heatmap_calls = {"imshow", "heatmap", "sns.heatmap"}
+    annotate_calls = {"text", "annotate", "heatmap_with_values"}
+    for path in paths:
+        try:
+            tree = ast.parse(read_text(path), filename=path)
+        except (OSError, SyntaxError, ValueError):
+            continue
+        constants = _collect_string_constants(tree)
+        for node in _reachable_nodes(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = _call_name(node.func)
+            tail = name.split(".")[-1]
+            if tail in save_calls:
+                for arg in node.args:
+                    info["save_names"].update(_string_constants(arg, constants))
+            if tail in label_calls:
+                info["has_axis_labels"] = True
+            if tail in heatmap_calls or "heatmap" in name.lower():
+                info["has_heatmap"] = True
+            if tail in annotate_calls:
+                info["has_value_labels"] = True
+    return info
+
+
 def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = None) -> dict:
     """检查对应 .py 源码中的图表质量信号（正则启发式，加分制）。
 
@@ -188,6 +332,14 @@ def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = Non
         if match:
             qnum = match.group(1)
 
+    stem = os.path.splitext(os.path.basename(str(figure_name)))[0].lower()
+
+    def mentions_figure(path: str) -> bool:
+        try:
+            return stem in read_text(path).lower()
+        except OSError:
+            return False
+
     matched_sources: list[str] = []
     if qnum:
         qdir = os.path.join(solve_dir, f"问题{qnum}")
@@ -195,15 +347,17 @@ def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = Non
         if os.path.exists(exact):
             matched_sources.append(exact)
         elif os.path.isdir(qdir):
-            matched_sources.extend(
+            candidates = [
                 os.path.join(qdir, name) for name in sorted(os.listdir(qdir)) if name.endswith(".py")
-            )
+            ]
+            matched_sources.extend(path for path in candidates if mentions_figure(path))
         for sub in ("公共模块", "核心理论"):
             subdir = os.path.join(solve_dir, sub)
             if os.path.isdir(subdir):
-                matched_sources.extend(
+                candidates = [
                     os.path.join(subdir, name) for name in sorted(os.listdir(subdir)) if name.endswith(".py")
-                )
+                ]
+                matched_sources.extend(path for path in candidates if mentions_figure(path))
 
     all_code = ""
     if matched_sources:
@@ -236,22 +390,31 @@ def check_py_source(figure_name: str, solve_dir: str, rel_path: str | None = Non
     # figure_style 模块不进随包（AGENTS.md 约定），仅作信息记录，不参与计分
     details["uses_figure_style"] = "figure_style" in all_code
 
-    if re.search(r"save_figure|save_fig|savefig|to_png|write_png|imsave", all_code):
+    ast_info = _py_ast_info(matched_sources)
+    save_names = sorted(ast_info["save_names"])
+    target = os.path.basename(str(figure_name))
+    matching_saves = [name for name in save_names if os.path.basename(name) == target or target in name]
+    if matching_saves:
         details["uses_save_figure"] = True
+        details["save_names"] = save_names
         label_score += 0.5
+    elif save_names:
+        details["uses_save_figure"] = False
+        details["save_names"] = save_names
+        issues.append("savefig 参数与该图文件名不一致")
     else:
         details["uses_save_figure"] = False
         issues.append("未使用 save_figure() 规范保存图表")
 
-    if re.search(r"set_[xy]label|ylabel\s*=|xlabel\s*=|text_xy|draw_text", all_code):
+    if ast_info["has_axis_labels"]:
         details["has_axis_labels"] = True
         label_score += 0.5
     else:
         details["has_axis_labels"] = False
         issues.append("图可能缺少轴标签")
 
-    if "imshow" in all_code or "heatmap" in all_code:
-        if re.search(r"(ax\.text|annotate|heatmap_with_values)", all_code):
+    if ast_info["has_heatmap"]:
+        if ast_info["has_value_labels"]:
             label_score += 0.5
         else:
             issues.append("热力图缺少数值标注")
@@ -338,15 +501,23 @@ def check_unicode_boxes(filepath: str) -> dict:
 
 
 def _source_mentions_figure(sources: list[str], figure_name: str) -> bool:
-    """源码里是否出现当前图文件名（按词边界，fig1 不能匹配 fig10）。"""
+    """图名必须出现在真实 savefig/to_png 调用参数里；普通字符串/注释不算。"""
     stem = os.path.splitext(figure_name)[0]
     pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(stem) + r"(?![A-Za-z0-9])")
     for path in sources:
         try:
-            if pattern.search(read_text(path)):
-                return True
-        except OSError:
+            tree = ast.parse(read_text(path), filename=path)
+        except (OSError, SyntaxError, ValueError):
             continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            tail = _call_name(node.func).split(".")[-1]
+            if tail not in {"savefig", "save_figure", "save_fig", "to_png", "write_png", "imsave"}:
+                continue
+            for arg in node.args:
+                if any(pattern.search(value) or value.endswith(figure_name) for value in _string_constants(arg)):
+                    return True
     return False
 
 

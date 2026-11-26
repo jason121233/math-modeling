@@ -18,6 +18,7 @@ __pycache__/
 *.pyc
 
 # 竞赛工作区与论文产物：运行时生成，不随仓库分发
+toolkit_demo_output/
 求解/
 *.pdf
 
@@ -29,3 +30,7 @@ __pycache__/
 !benchmarks/apmcm/fixtures/**/求解/
 !benchmarks/apmcm/fixtures/**/求解/**
 !benchmarks/apmcm/fixtures/**/*.log
+
+# 模板自带占位图（开箱编译用，不随用户求解产物忽略）
+!templates/论文/求解/
+!templates/论文/求解/**

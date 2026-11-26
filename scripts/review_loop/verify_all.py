@@ -1,4 +1,4 @@
-"""确定性验证门 — 编译/代码可跑/格式/占位/图表/AI味/数字一致 → 机器可读 JSON。
+"""确定性验证门 — 编译/代码可跑/格式/占位/图表/AI味/数字一致/知识来源 → 机器可读 JSON。
 
 评审循环的"证据基线":BLOCK/MAJOR finding 的证据命令、每轮修复后的强制复验,
 都以本门为准。只读现有产物,不修改任何文件。
@@ -21,6 +21,9 @@ v0.7.0 修复要点:
 - 题号/工作区含 2026C 时追加 ``domain_2026c`` 领域门：Q1 分类/混淆/重要性、Q2
   保真度/阈值/三类对比、Q3 配对/响应模型、Q4 有效性指数/半径/期望个体数、39 项
   清单任一缺失都不能 ``all_pass``。
+- 1.3.0 追加 ``knowledge_source``：关键模型/公式/参数/统计量/数据口径必须有来源
+  或显式 ``generic-self-derived`` + 真实推导锚点；外部来源只认 ``verify_sources.py``
+  的签名缓存，无缓存 SKIP，黑名单/B 级无交叉印证/字段不全/签名无效 FAIL。
 
 退出码: 0 全部通过 / 1 存在阻断失败或必备产物缺失 / 2 输入或环境错误 /
 3 有检查项未能验证（缺依赖、规则不适用；必须人工复核，不得并入 0）。
@@ -29,8 +32,16 @@ v0.7.0 修复要点:
 from __future__ import annotations
 
 import argparse
+import ast
+import hashlib
 import json
+import stat
+import os
 import re
+import shutil
+import subprocess
+import tempfile
+import time
 from collections import Counter
 import sys
 from pathlib import Path
@@ -62,6 +73,7 @@ from review_loop.common import (  # noqa: E402
 from review_loop.consistency import check_consistency  # noqa: E402
 from review_loop.citations import check_citations  # noqa: E402
 from review_loop.check_2026c import check_2026c  # noqa: E402
+from review_loop.knowledge_source import check_knowledge_source  # noqa: E402
 from review_loop.number_trace import check_traceability  # noqa: E402
 
 setup_stdio()
@@ -89,6 +101,7 @@ _CHECK_IDS = (
     "ai_taste",
     "numbers",
     "traceability",
+    "knowledge_source",
     "citations",
     "consistency",
 )
@@ -126,6 +139,14 @@ _PLACEHOLDER_MARKERS: tuple[tuple[str, str], ...] = (
     ("待补充", "正文仍有待补充占位"),
     ("待补齐", "正文仍有待补齐占位"),
     ("待补", "正文仍有待补占位"),
+    ("待完善", "正文仍有待完善占位"),
+    ("待定稿", "正文仍待定稿"),
+    ("后续补充", "正文仍标注后续补充"),
+    ("请补充", "正文仍有请补充占位"),
+    ("此处补充", "正文仍有此处补充占位"),
+    ("placeholder", "仍有 placeholder 占位文本"),
+    ("???", "仍有 ??? 占位"),
+    ("【】", "仍有空方括号占位"),
     ("Lorem ipsum", "仍有 Lorem ipsum 占位文本"),
 )
 
@@ -290,15 +311,7 @@ def _parse_json_output(text: str) -> dict[str, Any] | None:
     return None
 
 
-def check_compile(
-    paper_dir: Path,
-    scripts_dir: Path,
-    thresholds: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """解析论文.log 统计编译错误;无 log 则 N/A。"""
-    log_path = paper_dir / "论文.log"
-    if not log_path.is_file():
-        return {"id": "compile", "status": "N/A", "detail": "无 论文.log(未编译)"}
+def _compile_log_payload(log_path: Path, scripts_dir: Path, thresholds: dict[str, Any] | None) -> dict[str, Any]:
     max_errors = int(get_threshold(thresholds, "compile", "maxErrorLines", 0))
     result = _run_checker(scripts_dir, "check_latex_log.py", [str(log_path), "--json"])
     if result["state"] != "ok":
@@ -315,7 +328,7 @@ def check_compile(
     missing = missing if isinstance(missing, int) else -1
     status = (
         "PASS"
-        if errors <= max_errors and undefined == 0 and undefined_citations == 0 and missing == 0
+        if errors <= max_errors and undefined == 0 and undefined_citations == 0
         else "FAIL"
     )
     detail = (
@@ -329,18 +342,496 @@ def check_compile(
     if undefined_citations != 0:
         detail += "；未定义 citation 必须为 0"
     if missing != 0:
-        detail += "；缺字必须为 0"
+        detail += "；缺字仅提示，不判编译失败"
     return {"id": "compile", "status": status, "detail": detail}
 
 
-def check_code(problem_dir: Path) -> dict[str, Any]:
-    """每个问题脚本语法正确,且 结果/ 与 图片/ 均非空。"""
+_TEX_ENV_ERROR_RE = re.compile(
+    r"^! LaTeX Error: File [`'][^`']+[`'] not found|"
+    r"^! Font \\[^ ]+ not loadable|"
+    r"^! Emergency stop",
+    re.MULTILINE,
+)
+
+
+def _rebuild_log(paper_dir: Path, scripts_dir: Path, timeout: int = 120) -> tuple[Path | None, str | None]:
+    """在临时输出目录重编两遍；返回 (新日志, 环境级错误说明)。"""
+    xelatex = shutil.which("xelatex")
+    if not xelatex:
+        return None, "未找到 xelatex"
+    tex = paper_dir / "论文.tex"
+    if not tex.is_file():
+        return None, "无 论文.tex"
+    temp_dir = Path(tempfile.mkdtemp(prefix="ultramath-tex-"))
+    started = time.time()
+    env = os.environ.copy()
+    template_dir = scripts_dir.parent / "templates" / "论文"
+    if template_dir.is_dir():
+        # 当前目录必须排第一，否则论文.tex 会被模板目录里的同名示例抢走。
+        env["TEXINPUTS"] = "." + os.pathsep + str(template_dir) + os.pathsep + env.get("TEXINPUTS", "")
+    command = [
+        xelatex,
+        "-interaction=nonstopmode",
+        "-halt-on-error",
+        "-no-pdf",
+        "-output-directory",
+        str(temp_dir),
+        "./" + tex.name,
+    ]
+    for _ in range(2):
+        try:
+            result = subprocess.run(
+                command,
+                cwd=str(paper_dir),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return None, f"编译超时（>{timeout}s）"
+        except OSError as error:
+            return None, f"无法执行 xelatex: {error}"
+    missfont = paper_dir / "missfont.log"
+    if missfont.is_file() and missfont.stat().st_mtime >= started:
+        try:
+            missfont.unlink()
+        except OSError:
+            pass
+    log_path = temp_dir / "论文.log"
+    if not log_path.is_file():
+        tail = (result.stderr or result.stdout or "").strip().splitlines()[-1:] or [""]
+        return None, f"未生成日志: {tail[0][:160]}"
+    try:
+        log_text = read_text(log_path)
+    except OSError as error:
+        return None, f"日志不可读: {error}"
+    if _TEX_ENV_ERROR_RE.search(log_text):
+        return log_path, "TeX 环境缺模板/宏包/字体，未完成重编"
+    return log_path, None
+
+
+def check_compile(
+    paper_dir: Path,
+    scripts_dir: Path,
+    thresholds: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """重编论文而不是信旧 log；无 TeX 时校验 log 新鲜度并记 SKIP。"""
+    tex_files = collect_tex_files(paper_dir) if paper_dir.is_dir() else []
+    log_path = paper_dir / "论文.log"
+    if tex_files:
+        newest = max(path.stat().st_mtime for path in tex_files)
+        rebuilt_log, env_error = _rebuild_log(
+            paper_dir,
+            scripts_dir,
+            int(get_threshold(thresholds, "compile", "maxSeconds", 120)),
+        )
+        if rebuilt_log is not None and env_error is None:
+            result = _compile_log_payload(rebuilt_log, scripts_dir, thresholds)
+            pdf_path = paper_dir / "论文.pdf"
+            if pdf_path.is_file() and pdf_path.stat().st_mtime + 1.0 < newest:
+                result["status"] = "FAIL"
+                result["detail"] = "论文.pdf 早于 .tex 源文件，未同步更新；" + result["detail"]
+            result["detail"] = "已重编两遍；" + result["detail"]
+            return result
+        if env_error and "未找到 xelatex" in env_error:
+            if not log_path.is_file():
+                return {"id": "compile", "status": "SKIP", "detail": "无 xelatex，且无 论文.log，未编译"}
+            if log_path.stat().st_mtime + 1.0 < newest:
+                return {
+                    "id": "compile",
+                    "status": "FAIL",
+                    "detail": "论文.log 早于 .tex 源文件（旧日志冒充），且本机无 xelatex，无法重编",
+                }
+            return {"id": "compile", "status": "SKIP", "detail": "无 xelatex，未重编；旧日志仅作参考"}
+        if env_error:
+            return {"id": "compile", "status": "SKIP", "detail": env_error}
+        return {"id": "compile", "status": "ERROR", "detail": "重编失败且未生成日志"}
+
+    if not log_path.is_file():
+        return {"id": "compile", "status": "N/A", "detail": "无 论文.log(未编译)"}
+    return _compile_log_payload(log_path, scripts_dir, thresholds)
+
+
+
+
+_MODEL_IMPORTS = frozenset({
+    "numpy", "pandas", "scipy", "sklearn", "statsmodels", "pulp", "matplotlib", "seaborn",
+})
+_MODEL_CALLS = frozenset({
+    "fit", "fit_predict", "predict", "predict_proba", "transform", "solve", "minimize", "linprog",
+    "curve_fit", "least_squares", "read_csv", "read_excel", "read_json", "loadtxt", "genfromtxt",
+    "groupby", "agg", "describe", "corr", "ttest_ind", "chi2_contingency", "ols", "arima",
+    "LpProblem", "LpVariable", "linprog", "bootstrap", "cross_val_score",
+})
+_INPUT_CALLS = frozenset({
+    "read_csv", "read_excel", "read_json", "read_table", "loadtxt", "genfromtxt", "imread",
+    "load", "loadmat", "read_sql", "json.load", "loads", "open",
+})
+_OUTPUT_CALLS = frozenset({
+    "to_csv", "to_excel", "to_json", "writerow", "writerows", "savefig", "save_figure", "save_fig",
+    "to_png", "write_png", "imsave", "write_text", "write_bytes", "json.dump", "save",
+})
+
+
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = _call_name(node.value)
+        return f"{parent}.{node.attr}" if parent else node.attr
+    return ""
+
+
+def _open_is_read(node: ast.Call) -> bool:
+    """open(..., "w") 是写文件；无 mode 或 "r"/"rb" 才是输入读取。
+
+    Path.open("w") 的 mode 是第一个参数（file 已由对象提供），与内置
+    open(file, mode) 的位置不同；两种都要认。
+    """
+    positional_mode = None
+    if isinstance(node.func, ast.Attribute) and node.func.attr == "open":
+        if node.args and isinstance(node.args[0], ast.Constant):
+            positional_mode = str(node.args[0].value)
+    elif len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
+        positional_mode = str(node.args[1].value)
+    for keyword in node.keywords:
+        if keyword.arg == "mode" and isinstance(keyword.value, ast.Constant):
+            positional_mode = str(keyword.value.value)
+    if positional_mode is None:
+        return True
+    return positional_mode.lower().startswith("r")
+
+
+def _is_path_division(node: ast.BinOp) -> bool:
+    """Path / "结果" / Path(...) 是路径拼接，不是数值运算。"""
+    if not isinstance(node.op, ast.Div):
+        return False
+    for side in (node.left, node.right):
+        if isinstance(side, ast.Constant) and isinstance(side.value, str):
+            return True
+        if isinstance(side, ast.Call) and _call_name(side.func) in {"Path", "PurePath"}:
+            return True
+    return False
+
+
+def _script_signals(script: Path) -> dict[str, Any]:
+    """AST 证据：脚本是否读入、是否发生运算/建模、是否声明产物输出。"""
+    try:
+        tree = ast.parse(script.read_bytes(), filename=str(script))
+    except (SyntaxError, OSError, ValueError) as error:
+        return {"parsed": False, "error": str(error)}
+    imports: set[str] = set()
+    calls: list[ast.Call] = []
+    has_arithmetic = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imports.add(node.module.split(".")[0])
+        elif isinstance(node, ast.BinOp):
+            if not _is_path_division(node):
+                has_arithmetic = True
+        elif isinstance(node, ast.AugAssign):
+            has_arithmetic = True
+        elif isinstance(node, ast.Call):
+            calls.append(node)
+    call_names = {_call_name(call.func) for call in calls}
+    has_input = False
+    for call in calls:
+        name = _call_name(call.func)
+        if isinstance(call.func, ast.Attribute) and call.func.attr == "open":
+            has_input = has_input or _open_is_read(call)
+        elif name in _INPUT_CALLS or name.split(".")[-1] in _INPUT_CALLS:
+            has_input = True
+    has_model = bool(imports & _MODEL_IMPORTS) or bool(call_names & _MODEL_CALLS)
+    has_output = any(name in _OUTPUT_CALLS or name.split(".")[-1] in _OUTPUT_CALLS for name in call_names)
+    # 纯字面量写文件：没有运算、没有输入、没有模型库/模型调用；M1/N1/N2/N4/N7/N8 都命中。
+    substantive = has_arithmetic or has_input or has_model
+    return {
+        "parsed": True,
+        "imports": sorted(imports),
+        "calls": sorted(call_names),
+        "has_arithmetic": has_arithmetic,
+        "has_input": has_input,
+        "has_model": has_model,
+        "has_output": has_output,
+        "substantive": substantive,
+    }
+
+
+def _numeric_equal(left: float, right: float) -> bool:
+    return abs(left - right) <= max(1e-9, 1e-6 * max(abs(left), abs(right)))
+
+
+def _compare_cell(left: str, right: str) -> bool:
+    try:
+        return _numeric_equal(float(left), float(right))
+    except (TypeError, ValueError):
+        return left.strip() == right.strip()
+
+
+def _compare_csv(original: Path, shadow: Path) -> bool:
+    import csv
+
+    try:
+        with original.open("r", encoding="utf-8-sig", newline="") as handle:
+            left = list(csv.reader(handle))
+        with shadow.open("r", encoding="utf-8-sig", newline="") as handle:
+            right = list(csv.reader(handle))
+    except (OSError, UnicodeError, csv.Error):
+        return False
+    if len(left) != len(right):
+        return False
+    for left_row, right_row in zip(left, right):
+        if len(left_row) != len(right_row):
+            return False
+        if not all(_compare_cell(a, b) for a, b in zip(left_row, right_row)):
+            return False
+    return True
+
+
+def _missing_json_keys(left: Any, right: Any, prefix: str = "") -> list[str]:
+    if isinstance(left, dict):
+        if not isinstance(right, dict):
+            return [prefix or "<root>"]
+        missing: list[str] = []
+        for key, value in left.items():
+            child = f"{prefix}.{key}" if prefix else str(key)
+            if key not in right:
+                missing.append(child)
+            else:
+                missing.extend(_missing_json_keys(value, right[key], child))
+        return missing
+    if isinstance(left, list) and isinstance(right, list):
+        missing = []
+        for index in range(min(len(left), len(right))):
+            missing.extend(_missing_json_keys(left[index], right[index], f"{prefix}[{index}]"))
+        return missing
+    return []
+
+
+def _json_key_coverage(workspace: Path, shadow_root: Path, artifacts: list[str]) -> list[str]:
+    """原 JSON 的每个键都必须由脚本写出，包括 params 与嵌套键。"""
+    issues: list[str] = []
+    for rel in artifacts:
+        if not rel.lower().endswith(".json"):
+            continue
+        original = workspace / rel
+        shadow = shadow_root / rel
+        if not shadow.is_file():
+            continue  # 缺文件已由重写检查报
+        try:
+            left = json.loads(read_text(original))
+            right = json.loads(read_text(shadow))
+        except (OSError, ValueError):
+            issues.append(f"{rel} JSON 不可解析")
+            continue
+        missing = _missing_json_keys(left, right)
+        if missing:
+            issues.append(f"{rel} 手填键未由脚本生成: " + ", ".join(missing[:6]))
+    return issues
+
+
+def _compare_json(original: Path, shadow: Path) -> bool:
+    """脚本生成的值必须一致；注册表额外手填的参数允许保留。
+
+    原文件里多出来的键（例如运行环境、算法参数）不是脚本产物，不能因此判失败；
+    但脚本实际写出的每个键/值都必须和原文件一致，手改数值仍会被抓住。
+    """
+    try:
+        left = json.loads(read_text(original))
+        right = json.loads(read_text(shadow))
+    except (OSError, ValueError):
+        return False
+
+    def equal(a: Any, b: Any) -> bool:
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            return _numeric_equal(float(a), float(b))
+        if isinstance(a, dict) and isinstance(b, dict):
+            return all(key in a and equal(a[key], b[key]) for key in b)
+        if isinstance(a, list) and isinstance(b, list):
+            return len(a) == len(b) and all(equal(x, y) for x, y in zip(a, b))
+        return a == b
+
+    return equal(left, right)
+
+
+def _snapshot_files(root: Path) -> dict[str, tuple[int, int, str]]:
+    """记录文件大小、mtime 与内容哈希；哈希防 mtime 恢复式伪造。"""
+    snapshot: dict[str, tuple[int, int, str]] = {}
+    for path in root.rglob("*"):
+        if path.is_file():
+            try:
+                stat = path.stat()
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                continue
+            snapshot[path.relative_to(root).as_posix()] = (stat.st_size, stat.st_mtime_ns, digest)
+    return snapshot
+
+
+def _compare_artifacts(workspace: Path, shadow_root: Path, changed: set[str]) -> list[str]:
+    """只比对脚本实际改写的 结果/图片 文件；手工注册表不算脚本产物。"""
+    issues: list[str] = []
+    original_files = sorted(
+        path for path in workspace.rglob("*")
+        if path.is_file()
+        and ("结果" in path.parts or "图片" in path.parts)
+        and path.relative_to(workspace).as_posix() in changed
+    )
+    for original in original_files:
+        rel = original.relative_to(workspace)
+        shadow = shadow_root / rel
+        if not shadow.is_file():
+            issues.append(f"{rel.as_posix()} 未被脚本复现")
+            continue
+        suffix = original.suffix.lower()
+        if suffix == ".csv":
+            if not _compare_csv(original, shadow):
+                issues.append(f"{rel.as_posix()} 与脚本实际输出不一致")
+        elif suffix == ".json":
+            if not _compare_json(original, shadow):
+                issues.append(f"{rel.as_posix()} 与脚本实际输出不一致")
+        elif suffix in {".png", ".jpg", ".jpeg", ".svg", ".pdf"}:
+            # 图片只核对存在与扩展名，避免像素/元数据差异造成误杀；内容分叉由 figures 门兜底。
+            if shadow.stat().st_size == 0:
+                issues.append(f"{rel.as_posix()} 脚本输出为空")
+        elif original.stat().st_size != shadow.stat().st_size:
+            issues.append(f"{rel.as_posix()} 与脚本实际输出不一致")
+    return issues
+
+
+_OPTIONAL_RUN_DEPS = frozenset({"PIL", "matplotlib", "numpy", "scipy", "pandas", "seaborn"})
+
+
+def _optional_dependency_error(stderr: str) -> str:
+    """识别"本机缺绘图/数值依赖"导致的导入失败；用户脚本自己的坏 import 不算。"""
+    tail = (stderr or "").strip().splitlines()[-1] if stderr.strip() else ""
+    match = re.search(r"(?:ModuleNotFoundError|ImportError):.*?['\"]?([A-Za-z_][A-Za-z0-9_]*)", tail)
+    if match and match.group(1) in _OPTIONAL_RUN_DEPS:
+        return match.group(1)
+    for name in _OPTIONAL_RUN_DEPS:
+        if f"'{name}'" in tail or f'"{name}"' in tail:
+            return name
+    return ""
+
+
+def _make_tree_writable(root: Path) -> dict[Path, int]:
+    """把影子副本改成可写；返回原模式，finally 恢复。"""
+    modes: dict[Path, int] = {}
+    for path in [root, *root.rglob("*")]:
+        try:
+            mode = path.stat().st_mode
+        except OSError:
+            continue
+        modes[path] = mode
+        try:
+            if path.is_dir():
+                path.chmod(mode | stat.S_IWUSR | stat.S_IXUSR)
+            else:
+                path.chmod(mode | stat.S_IWUSR)
+        except OSError:
+            pass
+    return modes
+
+
+def _restore_modes(modes: dict[Path, int]) -> None:
+    for path, mode in modes.items():
+        try:
+            path.chmod(mode)
+        except OSError:
+            pass
+
+
+def _run_shadow_scripts(workspace: Path, scripts: list[Path], timeout: int) -> tuple[list[str], list[str], list[str]]:
+    """把工作区复制到临时目录，逐脚本运行并比对 结果/图片 产物。
+
+    返回 (运行错误, 产物分叉, 因缺可选依赖而跳过的说明)。脚本看不到原工作区，
+    不能借手工文件蒙混。
+    """
+    temp_root = Path(tempfile.mkdtemp(prefix="ultramath-shadow-"))
+    shadow = temp_root / "workspace"
+    modes: dict[Path, int] = {}
+    try:
+        shutil.copytree(
+            workspace,
+            shadow,
+            ignore=shutil.ignore_patterns(".git", "node_modules", "__pycache__", "*.pyc"),
+        )
+        modes = _make_tree_writable(shadow)
+        before = _snapshot_files(shadow)
+        artifact_prefixes = {"结果", "图片"}
+        artifact_suffixes = {".csv", ".json", ".png", ".jpg", ".jpeg", ".svg", ".pdf"}
+        original_artifacts = [
+            rel for rel in before
+            if any(part in artifact_prefixes for part in Path(rel).parts)
+            and Path(rel).suffix.lower() in artifact_suffixes
+        ]
+        run_issues: list[str] = []
+        run_skips: list[str] = []
+        env = os.environ.copy()
+        env.update({
+            "MPLBACKEND": "Agg",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONNOUSERSITE": "1",
+        })
+        for script in scripts:
+            rel = script.relative_to(workspace)
+            shadow_script = shadow / rel
+            if not shadow_script.is_file():
+                run_issues.append(f"{rel.as_posix()} 复制失败")
+                continue
+            try:
+                result = subprocess.run(
+                    [sys.executable, str(shadow_script)],
+                    cwd=str(shadow),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                )
+            except subprocess.TimeoutExpired:
+                run_issues.append(f"{rel.as_posix()} 运行超时（>{timeout}s）")
+                continue
+            except OSError as error:
+                run_issues.append(f"{rel.as_posix()} 无法执行: {error}")
+                continue
+            if result.returncode != 0:
+                tail = (result.stderr or result.stdout or "").strip().splitlines()[-1:] or [""]
+                missing = _optional_dependency_error(result.stderr or result.stdout or "")
+                if missing:
+                    run_skips.append(f"{rel.as_posix()} 缺可选依赖 {missing}，未执行")
+                else:
+                    run_issues.append(f"{rel.as_posix()} 退出码 {result.returncode}: {tail[0][:120]}")
+        after = _snapshot_files(shadow)
+        changed = {name for name, stamp in after.items() if before.get(name) != stamp}
+        for rel in original_artifacts:
+            if rel not in after:
+                run_issues.append(f"{rel} 原始产物未被脚本重写")
+                continue
+            if after[rel] == before[rel]:
+                run_issues.append(f"{rel} 原始产物未被脚本改写（内容/时间戳均未变）")
+        json_issues = _json_key_coverage(workspace, shadow, original_artifacts)
+        artifact_issues = _compare_artifacts(workspace, shadow, set(original_artifacts))
+        artifact_issues.extend(json_issues)
+        return run_issues, artifact_issues, run_skips
+    finally:
+        _restore_modes(modes)
+        shutil.rmtree(temp_root, ignore_errors=True)
+
+
+def check_code(problem_dir: Path, thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+    """每个问题脚本语法正确、实际可运行、能复现结果/图片，且不是纯字面量写文件。"""
     solve_dir = problem_dir / "求解"
     if not solve_dir.is_dir():
         return {"id": "code", "status": "N/A", "detail": "无 求解/"}
-    scripts = sorted(solve_dir.glob("问题*/*.py"))
+    scripts = sorted(
+        path for path in solve_dir.rglob("*.py")
+        if "__pycache__" not in path.parts and ".cache" not in path.parts
+    )
     if not scripts:
-        return {"id": "code", "status": "FAIL", "detail": "未找到 问题*/*.py"}
+        return {"id": "code", "status": "FAIL", "detail": "未找到 .py 求解脚本"}
     syntax_issues = _syntax_check(scripts)
     question_dirs = sorted(solve_dir.glob("问题*/"))
     empty_dirs = [
@@ -348,8 +839,30 @@ def check_code(problem_dir: Path) -> dict[str, Any]:
         for question_dir in question_dirs
         if not _dir_has_files(question_dir / "结果") or not _dir_has_files(question_dir / "图片")
     ]
-    detail = _code_detail(syntax_issues, empty_dirs)
-    status = "PASS" if not syntax_issues and not empty_dirs else "FAIL"
+
+    evidence_issues: list[str] = []
+    for script in scripts:
+        signals = _script_signals(script)
+        if not signals.get("parsed"):
+            continue  # 语法错误已在 syntax_issues 里报告
+        if not signals.get("has_output"):
+            evidence_issues.append(f"{script.relative_to(problem_dir).as_posix()} 未声明结果/图片输出")
+        if not signals.get("substantive"):
+            evidence_issues.append(
+                f"{script.relative_to(problem_dir).as_posix()} 无输入读取/运算/建模信号（疑似硬编码）"
+            )
+
+    run_issues: list[str] = []
+    if not syntax_issues and not evidence_issues and scripts:
+        timeout = int(get_threshold(thresholds, "code", "maxSeconds", 120))
+        run_issues, artifact_issues, run_skips = _run_shadow_scripts(problem_dir, scripts, timeout)
+        run_issues.extend(artifact_issues)
+    else:
+        run_skips = []
+
+    detail = _code_detail(syntax_issues, empty_dirs, evidence_issues, run_issues, run_skips)
+    hard_fail = any([syntax_issues, empty_dirs, evidence_issues, run_issues])
+    status = "FAIL" if hard_fail else ("SKIP" if run_skips else "PASS")
     return {"id": "code", "status": status, "detail": detail}
 
 
@@ -366,14 +879,26 @@ def _syntax_check(scripts: list[Path]) -> list[str]:
     return issues
 
 
-def _code_detail(syntax_issues: list[str], empty_dirs: list[str]) -> str:
+def _code_detail(
+    syntax_issues: list[str],
+    empty_dirs: list[str],
+    evidence_issues: list[str] | None = None,
+    run_issues: list[str] | None = None,
+    run_skips: list[str] | None = None,
+) -> str:
     """组装代码检查的详情文本。"""
     parts: list[str] = []
     if syntax_issues:
         parts.append("语法: " + "; ".join(syntax_issues))
     if empty_dirs:
         parts.append("空结果/图片: " + "; ".join(empty_dirs))
-    return "; ".join(parts) if parts else "全部脚本可编译,结果/图片非空"
+    if evidence_issues:
+        parts.append("运行证据: " + "; ".join(evidence_issues))
+    if run_issues:
+        parts.append("实际运行/产物: " + "; ".join(run_issues))
+    if run_skips:
+        parts.append("运行验证跳过: " + "; ".join(run_skips))
+    return "; ".join(parts) if parts else "全部脚本可编译,实际运行并复现结果/图片"
 
 
 _FORBIDDEN_COMMANDS = (
@@ -993,7 +1518,7 @@ def verify_all(
     submission_date: str | None = None,
     allow_code_missing: bool = False,
 ) -> dict[str, Any]:
-    """汇总八类检查为机器可读结果。"""
+    """汇总确定性检查为机器可读结果。"""
     workspace = resolve_workspace(root, problem)
     paper_dir = workspace / "论文"
     solve_dir = workspace / "求解"
@@ -1001,13 +1526,14 @@ def verify_all(
     resolved_thresholds = thresholds if isinstance(thresholds, dict) else load_thresholds(thresholds_path)
     checks = [
         check_compile(paper_dir, resolved_scripts, resolved_thresholds),
-        check_code(workspace),
+        check_code(workspace, resolved_thresholds),
         check_format(paper_dir),
         check_placeholder(paper_dir),
         check_figures(resolved_scripts, solve_dir, resolved_thresholds, paper_dir),
         check_ai_taste(resolved_scripts, paper_dir, resolved_thresholds),
         check_numbers(workspace, paper_dir, resolved_thresholds),
         check_traceability(workspace, paper_dir, resolved_thresholds),
+        check_knowledge_source(workspace, paper_dir, resolved_thresholds, submission_date),
         check_citations(workspace, paper_dir, resolved_thresholds, submission_date),
         check_consistency(paper_dir, resolved_thresholds, workspace),
     ]

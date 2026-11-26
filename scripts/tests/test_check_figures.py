@@ -42,8 +42,9 @@ class SourceHeuristicTests(unittest.TestCase):
             root = Path(tmp) / "求解"
             (root / "问题1").mkdir(parents=True)
             (root / "问题1" / "问题1_求解.py").write_text(
-                "def save_figure(path):\n    pass\n\n\n"
-                "def plot():\n    text_xy(0, 0, 'ok')\n    draw_text(1, 1)\n",
+                "save_figure('fig.png', dpi=300)\n"
+                "text_xy(0, 0, 'ok')\n"
+                "draw_text(1, 1, 'v')\n",
                 encoding="utf-8",
             )
             (root / "问题1" / "fig.png").write_bytes(b"x")

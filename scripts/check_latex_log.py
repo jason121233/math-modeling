@@ -43,7 +43,7 @@ from review_loop.common import (  # noqa: E402
 
 setup_stdio()
 
-_ERROR_LINE = re.compile(r"(?m)^!")
+_ERROR_LINE = re.compile(r"(?m)^\s*!")
 _UNDEFINED_REFERENCE = "LaTeX Warning: Reference"
 _UNDEFINED_REFERENCE_SUMMARY_RE = re.compile(r"There were undefined references", re.I)
 _UNDEFINED_CITATION_RE = re.compile(r"(?i)LaTeX Warning:\s*Citation.*undefined|Citation.*undefined")

@@ -954,7 +954,7 @@ if (!existsSync(rootSkill)) {
 }
 
 // ------------------------------------------- 7b. $SKILL_ROOT 引用必须落在技能树里
-// 技能树只带 SKILL.md + 模型库/ + templates/ + values/ + scripts/check_*.py + scripts/review_loop/。
+// 技能树只带 SKILL.md + 模型库/ + templates/ + values/ + scripts/check_*.py + scripts/verify_sources.py + scripts/review_loop/。
 // 指南里的 $SKILL_ROOT/<path> 若指向布局之外（benchmarks/、docs/、scripts/bench_apmcm.py…），
 // 模型运行期必然报"文件不存在"。scripts/tests/test_skill_tree_contract.py 有同口径的更严格版本
 // （含目录引用与占位前缀），这里覆盖发布前（无 Python 环境）也能跑的那一部分。
@@ -970,6 +970,7 @@ function resolvesInSkillTree(ref) {
   else if (head === "scripts") {
     const parts = clean.split("/");
     if (parts.length === 2 && /^check_[A-Za-z0-9_-]+\.py$/.test(parts[1])) target = toRepo(clean);
+    else if (clean === "scripts/verify_sources.py") target = toRepo(clean);
     else if (parts.length > 2 && parts[1] === "review_loop") target = toRepo(clean);
   }
   return target !== null && existsSync(target);

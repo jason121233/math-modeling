@@ -576,7 +576,7 @@ class WorkspaceResolutionTests(unittest.TestCase):
                 report["missing"],
                 [
                     "ai_taste", "citations", "code", "consistency", "figures", "format",
-                    "numbers", "placeholder", "traceability",
+                    "knowledge_source", "numbers", "placeholder", "traceability",
                 ],
             )
             self.assertEqual(verify_all.exit_code_for(report), 1)

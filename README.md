@@ -80,6 +80,10 @@ Test-Path "$env:USERPROFILE\.dsh\skills\ultramath\SKILL.md"
 1.1.1 按审查修正主模型：Q1 改为“已知三类标签的监督分类 + 分组 CV”（M35），Q2 改为“三种相关系数加权保真度 → 距离退化 → 三档阈值 → 反解 `d_q` + bootstrap”（M38），Q3 补配对 McNemar/多项/负二项/潜伏期（M36），Q4 改为“通讯有效性指数 → 通讯半径 → 期望响应个体数 → 阈值/噪声情景 → 样本量”（M43）。新增英文模板 `templates/论文/APMCM_English.tex`、2026 C 39 项清单与 `domain_2026c` 领域门；英文格式门、编译日志、验算分歧率、逐图下限、`--soft`、数字指标绑定、DOI/URL 核验同步收紧。
 1.1.2 针对 1.1.1 的对抗性测试修复 P0/P1/P2：2026 C 领域门改为“表头 + 数据行 + 关键列值 + 39 个固定清单 ID”；删除 `verified=true` 自证，DOI/URL 只认带抓取时间与响应哈希的本地缓存；`--allow-missing` 禁止豁免 `code`；B1/B9 改标题节点精确匹配；LaTeX 日志补未定义 references/citations 汇总行；数字指标窗口扩到 80 字符并禁止小数结构编号跳过；领域门按内容证据触发；图表源码逐图映射、近空白阈值收到 99%；占位门去零宽字符；0 字节产物不再算非空；仅有 PDF 矢量图不再误杀；README 补 `npm install` 前置。
 
+1.2.0 新增独立的「代码实现层：Python 标准化计算工具包」，放在原模型方法论之后、不改 M01–M43 编号：`标准实现` 提供 `data_preprocess` / `entropy_weight` / `topsis` / `gm11` / `ols_regression` / `arima_forecast` / `linear_program` / Cronbach α / KMO+Bartlett / 五类学术图与结果保存；全部强制真实运行、禁止猜值。工具包在 `skills/模型库/代码实现层/`，含 README、`standard_toolkit.py`、`example_usage.py` 与合成数据自检。1.2.2 增补 `data_quality_table` / `kruskal_dunn_holm` / `effect_size_cliff` / `grouped_cv_indices` / `classification_metrics_table` / `bootstrap_ci` / `mcnemar_test` / `fit_decay_curve` / `effectiveness_index` / `sample_size_proportion` 等 2026C 专用函数。
+
+1.3.0 新增「知识来源权威化」层：`results/sources.json` 登记模型/公式/参数/统计量/数据口径；A/B/黑名单分级在 `values/source_grades.json`；`scripts/verify_sources.py` 联网回访 DOI/URL，记录 HTTP 状态、页面标题、发布者、响应体哈希并用本机密钥签名；`verify_all.py` 新增第 11 项 `knowledge_source`（2026C 共 12 项），防“公式漂亮、出处凭记忆”。无外部来源的通用方法必须显式写 `generic-self-derived` + 真实推导锚点；手写缓存、伪造哈希、`verified=true` 自证均不能通过。
+
 ## 工作流一图流
 
 ```mermaid
@@ -118,9 +122,11 @@ Phase 0 读题 → Phase 0.5 框架 →[门禁1]→ Phase 1 推导 → Phase 2 �
 ├─ 模型库/            # 模型、方法选择、图表规范、LaTeX 排版、论文架构……（篇数以目录为准）
 ├─ templates/论文/    # cumcmthesis 多文件模板 + merge_tex.py
 ├─ templates/审稿/    # 评分卡.md（三席评分卡 JSON 的字段模板）
-├─ scripts/           # check_figures.py / check_ai_taste.py / check_latex_log.py
-│  └─ review_loop/    # 确定性审稿引擎：verify_all / gates / blind_review / engine / evidence / adjudicate / state / freeze_stamp
-└─ values/thresholds.json
+├─ scripts/           # check_*.py / verify_sources.py
+│  └─ review_loop/    # 确定性审稿引擎：verify_all / knowledge_source / source_verify / gates / blind_review / engine / evidence / adjudicate / state / freeze_stamp
+└─ values/
+   ├─ thresholds.json
+   └─ source_grades.json
 ```
 
 项目工作区（`PROJECT_ROOT` 是会话工作目录，必须与技能目录不同）：
@@ -164,6 +170,7 @@ PROJECT_ROOT/
 | Phase 3 文风 | AI 味 | 平均分 ≥ 80；**中英文均判定**（中文词表 / 英文规则按正文主导语言自动切换，`--language` 可强制），正文不足下限才 SKIP |
 | 数字单一来源（G1） | 未溯源数 / 同 key 冲突 | 全文数字 token 必须回溯到 `results/numbers.json` 或 `求解/**/冻结数字.json`，未溯源 = 0、同 key 不同值 = 0；`0` 不得靠四舍五入匹配 `0.064` |
 | 引用（G3） | 空括号 / 未引 / 越界 / 密度 | 空括号 = 0、未引文献 = 0、`[n]` 越界 = 0；密度 ≥1.5/千字；访问日期不得晚于提交日期（未给提交日期记 SKIP，不冒充通过） |
+| 知识来源（1.3.0） | 关键条目 / 黑名单 / 签名缓存 | 模型/公式/参数/统计量/数据口径必须有来源或显式 `generic-self-derived` + 真实 `derivationRef`；A/B 黑名单命中 FAIL；B 级缺 A 级交叉印证 FAIL；外部来源必须有 `verify_sources.py` 签名缓存（HTTP 200/标题/发布者/响应哈希），无缓存 SKIP，字段不全或签名无效 FAIL |
 | Phase 4 审稿 | 评分 | 3 席评审；任一席 ≥ 85 且该席无单维 < 70 为国一档；任一席 < 70 或任一席有阻断项即不通过；同维席间分差 > 20 触发复核 |
 
 门禁是命令行的、可复现的；不是"审稿人觉得还行"。
@@ -171,7 +178,7 @@ PROJECT_ROOT/
 确定性门禁一条命令跑完，判分交给脚本而不是感觉：
 
 ```bash
-# 十项门禁（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 引用 / 跨位置一致性）
+# 十一项门禁（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 知识来源 / 引用 / 跨位置一致性；2026C 另加领域门共 12 项）
 python "$SKILL_ROOT/scripts/review_loop/verify_all.py" 2026A --root . --json
 # 有访问日期时显式给提交日期（否则 citations 记 SKIP）
 python "$SKILL_ROOT/scripts/review_loop/verify_all.py" 2026A --root . --submission-date 2025-09-30
@@ -193,7 +200,7 @@ python scripts/bench_apmcm.py --self-test         # 合规样例 vs 缺陷样例
 python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评测.md
 ```
 
-评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。当前干净仓库基线：合规样例 **100.0**，缺陷样例 **25.9**（断言要求合规样例门禁拿到本机可验证的上限、缺陷样例门禁不得达到上限，且合规 ≥60、分差 ≥20；缺 Pillow/numpy 时上限 13/20，基线 93.0 vs 22.7，未验证项以 `[SKIP]` 列出）。缺陷样例由 26.9 降到 25.9：它的正文只有一百多字，AI 味规则不再"字数不足也打分"，而是按 SKIP 记 0 分。
+评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。1.3.0 起默认 `--self-test` 只跑 **APMCM 2026C（非洲企鹅/生态声学）** 的 minimal-ok 与 typical-defect 两套夹具；2023B 夹具保留为向后兼容，不再进入默认自检。当前基线：合规样例 **100.0**，缺陷样例 **23.8**，分差 **76.2**（断言要求合规样例门禁拿到本机可验证的上限、缺陷样例门禁不得达到上限，且合规 ≥60、分差 ≥20；缺 Pillow/numpy 时未验证项以 `[SKIP]` 列出）。
 
 语料缺口不掩饰，逐条记在 `benchmarks/apmcm/MISSING.md`（部分附件在微云、获奖论文只有节选、奖项等级不可考）。评测器测的是结构、数字、可复现性与门禁噪声，**不判断模型对不对**。
 

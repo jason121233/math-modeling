@@ -69,7 +69,7 @@
                 用 subagent 隔离复算（见角色切换协议）：PASS 继续、SUSPECT 证据仲裁、FAIL 回退 Phase 2。复算员交回 求解/verifier-report.md 后，用 `python "$SKILL_ROOT/scripts/review_loop/gates.py" verifier <题目ID> --root <PROJECT_ROOT>` 机器确认（报告缺失、过短、SUSPECT 档无仲裁结论都不过）。
                 ### Phase 3 — 论文
                 读全部推导+结果+图片，按 SKILL_ROOT/templates/论文/ 的官方模板写论文，xelatex 连跑 2 遍并通过编译门禁。
-                交付前跑一次一键门禁 `python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT>`（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 引用 / 跨位置一致性十项）。退出码非 0 先就地修完再交；`3` 表示有检查项未能验证（缺依赖，或正文过短无法评估的 AI 味），须人工复核后用 `--soft <检查项>` 显式降级再重跑，不得把 3 当通过。
+                交付前跑一次一键门禁 `python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT>`（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 知识来源 / 引用 / 跨位置一致性十一项；2026C 另加领域门共 12 项）。退出码非 0 先就地修完再交；`3` 表示有检查项未能验证（缺依赖，或正文过短无法评估的 AI 味），须人工复核后用 `--soft <检查项>` 显式降级再重跑，不得把 3 当通过。
                 ### Phase 4 — 审查（可回退）+ 三席独立盲评
                 阻断项 B3（假设矛盾）→ Phase 1；关键数字与 冻结数字.json 不一致（numbers.maxMismatch=0）→ Phase 2；结构残缺 B4 → Phase 3。每 Phase 最多回退 1 次，回退只修复问题不做全新推导。
                 三席 brief 权重和必须 = 1.00，逐项列清：
@@ -706,7 +706,7 @@
                 - check_latex_log.py：编译错误行（参数 = 论文.log，配 --expect 0；`--expect N` 是错误行数上限，errors ≤ N 才通过）
                 - check_figures.py：图表规范（参数 = 求解/ 目录）
                 - check_ai_taste.py：去 AI 味（参数 = 论文 .tex 文件，可多个，或 --dir 论文/ 目录；中文词表 / 英文规则按正文自动切换）
-                - review_loop/verify_all.py：十项确定性门禁一次跑完（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 引用 / 跨位置一致性）：`python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT> --json`。退出码 0 = 全部通过，1 = 不通过（含必备产物缺失），3 = 有检查项未能验证（缺依赖，或正文过短无法评估的 AI 味），须人工复核——终审开始时先跑这一条，把输出当作 scorecard 里各维的客观依据，再补人判断。
+                - review_loop/verify_all.py：十一项确定性门禁一次跑完（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 知识来源 / 引用 / 跨位置一致性；2026C 共 12 项）：`python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT> --json`。退出码 0 = 全部通过，1 = 不通过（含必备产物缺失），3 = 有检查项未能验证（缺依赖，或正文过短无法评估的 AI 味），须人工复核——终审开始时先跑这一条，把输出当作 scorecard 里各维的客观依据，再补人判断。
                 - review_loop/blind_review.py：三席评分卡机器判定（`python "$SKILL_ROOT/scripts/review_loop/blind_review.py" <工作区> [--require-award] [--seats N]`；读 `<工作区>/审稿/seat-{a,b,c}.json`，校验维度集、席位权重、证据、阻断项与席间分歧并算加权分）。写卡前先读 `SKILL_ROOT/templates/审稿/评分卡.md`。
                 - review_loop/gates.py：逐阶段门禁（`gates.py framework|derivation|coding|verifier|paper <题目ID> --root <PROJECT_ROOT>`）。
                 脚本可用时，BLOCK/MAJOR 的 evidence_command 直接写上述命令并真跑验证（随包检查器写 `"evidence_expect_exit": 1`）；脚本不可用时不要拿 shell 手工命令凑数——它不在白名单内，裁决器会记为「证据不可用」（不降档、转人工）。此时把手工取证过程写进 finding 的说明，并如实标注「未机器验证」。

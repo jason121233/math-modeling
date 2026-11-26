@@ -51,7 +51,7 @@
       用 subagent 隔离复算（见角色切换协议）：PASS 继续、SUSPECT 证据仲裁、FAIL 回退 Phase 2。复算员交回 求解/verifier-report.md 后，用 `python "$SKILL_ROOT/scripts/review_loop/gates.py" verifier <题目ID> --root <PROJECT_ROOT>` 机器确认（报告缺失、过短、SUSPECT 档无仲裁结论都不过）。
       ### Phase 3 — 论文
       读全部推导+结果+图片，按 SKILL_ROOT/templates/论文/ 的官方模板写论文，xelatex 连跑 2 遍并通过编译门禁。
-      交付前跑一次一键门禁 `python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT>`（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 引用 / 跨位置一致性十项）。退出码非 0 先就地修完再交；`3` 表示有检查项未能验证（缺依赖，或正文过短无法评估的 AI 味），须人工复核后用 `--soft <检查项>` 显式降级再重跑，不得把 3 当通过。
+      交付前跑一次一键门禁 `python "$SKILL_ROOT/scripts/review_loop/verify_all.py" <题目ID> --root <PROJECT_ROOT>`（编译日志 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 知识来源 / 引用 / 跨位置一致性十一项；2026C 另加领域门共 12 项）。退出码非 0 先就地修完再交；`3` 表示有检查项未能验证（缺依赖，或正文过短无法评估的 AI 味），须人工复核后用 `--soft <检查项>` 显式降级再重跑，不得把 3 当通过。
       ### Phase 4 — 审查（可回退）+ 三席独立盲评
       阻断项 B3（假设矛盾）→ Phase 1；关键数字与 冻结数字.json 不一致（numbers.maxMismatch=0）→ Phase 2；结构残缺 B4 → Phase 3。每 Phase 最多回退 1 次，回退只修复问题不做全新推导。
       三席 brief 权重和必须 = 1.00，逐项列清：

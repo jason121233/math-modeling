@@ -10,7 +10,8 @@
 3. 审稿清单里没有"孤儿"（没有任何入口可达的 review_loop 模块），避免清单越积越多；
 4. SKILL.md / presets / 模板 / 模型库里出现的每个 ``$SKILL_ROOT/<path>`` 引用，
    在**同步后的技能树布局**里都解析得到——技能树只带 ``SKILL.md``、``模型库/``、
-   ``templates/``、``values/``、``scripts/check_*.py``、``scripts/review_loop/``。
+   ``templates/``、``values/``、``scripts/check_*.py``、``scripts/verify_sources.py``、
+   ``scripts/review_loop/``。
 """
 
 from __future__ import annotations
@@ -55,7 +56,9 @@ def local_imports(path: Path) -> set[str]:
         elif isinstance(node, ast.ImportFrom):
             if node.module:
                 parts = node.module.split(".")
-                if parts[0] == "review_loop" and len(parts) > 1 and parts[1] in names:
+                if node.level and parts[0] in names:
+                    found.add(parts[0])
+                elif parts[0] == "review_loop" and len(parts) > 1 and parts[1] in names:
                     found.add(parts[1])
             else:
                 found.update(alias.name for alias in node.names if alias.name in names)
@@ -92,6 +95,8 @@ def resolve_in_skill_tree(rel: str, *, as_dir: bool = False) -> bool:
         if len(parts) == 1:
             target = REPO_ROOT / "scripts"  # 技能树里的 scripts/ 目录本身（只装下面两类）
         elif len(parts) == 2 and CHECKER_RE.match(parts[1]):
+            target = REPO_ROOT.joinpath(*parts)
+        elif rel == "scripts/verify_sources.py":
             target = REPO_ROOT.joinpath(*parts)
         elif len(parts) > 2 and parts[1] == "review_loop":
             target = REPO_ROOT.joinpath(*parts)

@@ -50,6 +50,15 @@ BUILTIN_THRESHOLDS: dict[str, Any] = {
         "minDensityPer1000": 1.5,
         "submissionDate": "",
     },
+    "knowledgeSource": {
+        "minGrade": "A",
+        "allowedGrades": ["A", "B"],
+        "requireCrossCheckForGradeB": True,
+        "gradesFile": "values/source_grades.json",
+        "requireSourceForTypes": ["model", "formula", "parameter", "statistic", "data-caliber"],
+        "keyFile": "",
+        "submissionDate": "",
+    },
     "consistency": {
         "absoluteMaxPercent": 95,
         "arithmeticTolerancePct": 0.5,

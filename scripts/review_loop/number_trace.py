@@ -147,11 +147,13 @@ def _parse_scalar(value: Any) -> float | None:
         number = float(value)
     else:
         text = str(value).strip().replace(",", "").replace("，", "")
-        match = _NUMBER_RE.search(text)
+        # 注册表值必须是纯标量；禁止从“误差小于0.01，单位为1”这类句子里抠第一个数字。
+        match = re.fullmatch(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*(?:%|％)?", text)
         if match is None:
             return None
+        number_text = match.group(0).replace("%", "").replace("％", "").strip()
         try:
-            number = float(match.group(0))
+            number = float(number_text)
         except ValueError:
             return None
     if not math.isfinite(number):
@@ -283,12 +285,54 @@ def _decimals_of(literal: str) -> int:
     return len(literal.split(".")[1]) if "." in literal else 0
 
 
+_FULLWIDTH_TRANS = str.maketrans(
+    "０１２３４５６７８９．，％＋－", "0123456789.,%+-"
+)
+
+_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+def _cn_small_int(text: str) -> int | None:
+    """解析 0–9999 的中文整数（百分之九十三、千分之一这类）。"""
+    if not text or any(char not in _CN_DIGITS and char not in "十百千" for char in text):
+        return None
+    total = 0
+    current = 0
+    for char in text:
+        if char in _CN_DIGITS:
+            current = _CN_DIGITS[char]
+        else:
+            unit = {"十": 10, "百": 100, "千": 1000}[char]
+            total += (current or 1) * unit
+            current = 0
+    return total + current
+
+
+def _normalize_numeric_chars(text: str) -> str:
+    """全角数字/中文百分数/千分数 → ASCII 数字，避免非 ASCII 数字逃过数字门。"""
+    text = text.translate(_FULLWIDTH_TRANS)
+    def percent_repl(match: re.Match[str]) -> str:
+        value = _cn_small_int(match.group(1))
+        return f"{value}%" if value is not None else match.group(0)
+    text = re.sub(r"百分之([零一二三四五六七八九十百千两]+)", percent_repl, text)
+    def per_mille_repl(match: re.Match[str]) -> str:
+        value = _cn_small_int(match.group(1))
+        return f"{value / 1000:g}" if value is not None else match.group(0)
+    text = re.sub(r"千分之([零一二三四五六七八九十百千两]+)", per_mille_repl, text)
+    return text
+
+
 def _norm_thousands(text: str) -> str:
-    text = text.replace("\\,", "  ").replace("{,}", "  ")
+    text = _normalize_numeric_chars(text).replace("\\,", "  ").replace("{,}", "  ")
     return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", " ", text)
 
 
+def _protect_bare_percent(text: str) -> str:
+    """LaTeX 里裸 % 是注释；但作者常把 85% 直接写进正文，先保护成 \\%。"""
+    return re.sub(r"(?<=\d)\s*%", "\\%", text)
+
+
 def _strip_for_tokens(text: str) -> str:
+    text = _protect_bare_percent(text)
     text = strip_tex_comments(text)
     text = _BIB_ENV_RE.sub(" ", text)
     text = strip_tex_code_blocks(text)
@@ -417,10 +461,20 @@ def _metric_family_near(text: str, anchor: int) -> str | None:
     否则 0.93 会被误判成 accuracy，或反过来。
     """
     hits: list[tuple[int, str]] = []
+    boundary = "。！？；;\n"
     for family, terms in _METRIC_TERMS.items():
         for term in terms:
             for match in re.finditer(re.escape(term), text, re.I):
                 distance = min(abs(match.start() - anchor), abs(match.end() - anchor))
+                if distance > 60:
+                    continue
+                # 指标名与数字之间跨句号/分号/换行时，不是同一个指标，不能拿来做族匹配。
+                if match.end() <= anchor:
+                    between = text[match.end():anchor]
+                else:
+                    between = text[anchor:match.start()]
+                if any(char in between for char in boundary):
+                    continue
                 hits.append((distance, family))
     return min(hits)[1] if hits else None
 
@@ -430,11 +484,19 @@ def _matches(entry: NumberEntry, token: NumberToken) -> bool:
     context_start = max(0, token.start - _METRIC_CONTEXT_CHARS)
     context_family = _metric_family_near(token.context, token.start - context_start)
     entry_family = _metric_family(entry.key)
+    # 正文有明确指标族、注册 key 却是 q1.score 这类中性名时，不能靠“没写错族”
+    # 直接放行；要么 key 带指标族，要么该数字只能视为未溯源。
+    if context_family and not entry_family:
+        return False
     if context_family and entry_family and context_family != entry_family:
         return False
     try:
         # 整数 token 不能靠四舍五入“匹配”一个小数注册值：0 不应匹配 0.064。
-        if token.decimals == 0 and abs(entry.value - round(entry.value)) > 1e-9:
+        if (
+            token.decimals == 0
+            and abs(entry.value - round(entry.value)) > 1e-9
+            and not (token.is_percent and abs(entry.value) < 1.0)
+        ):
             return False
         if abs(round(entry.value, token.decimals) - round(token.value, token.decimals)) < 1e-9:
             return True
@@ -483,10 +545,16 @@ def check_traceability(
             "detail": "无 numbers.json 或 冻结数字.json",
         }
 
-    paper_text = "\n".join(strip_tex_comments(read_text(path)) for path in collect_tex_files(paper_dir))
+    paper_text = "\n".join(
+        strip_tex_comments(_protect_bare_percent(read_text(path))) for path in collect_tex_files(paper_dir)
+    )
     placeholders = _PLACEHOLDER_RE.findall(paper_text)
     unknown_placeholders = sorted({value.strip() for value in placeholders if not _resolve_placeholder(value.strip(), registry)})
-    malformed = paper_text.count("{{") != len(placeholders) or paper_text.count("}}") != len(placeholders)
+    # TeX 自身的嵌套花括号（如 \frac{a}{b}）会产生大量 }}，不能当作占位符；
+    # 只有确实存在 {{key}} 占位时才要求括号计数闭合。
+    malformed = bool(placeholders) and (
+        paper_text.count("{{") != len(placeholders) or paper_text.count("}}") != len(placeholders)
+    )
 
     # 占位符本身不参与数字 token 扫描（否则 {{q1}} 的 1 会被当成结果数字）
     token_text = _PLACEHOLDER_RE.sub(lambda match: " " * len(match.group(0)), paper_text)
