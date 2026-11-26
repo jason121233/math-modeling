@@ -46,6 +46,25 @@ _META_KEYS = frozenset(
 )
 _REGISTRY_NAMES = ("numbers.json", "冻结数字.json")
 
+# 指标族：只比值不认指标，会把“召回率 0.93”追到 accuracy=0.93。
+# 上下文和注册 key 都出现指标词且属于不同族时，直接判不匹配。
+_METRIC_TERMS: dict[str, tuple[str, ...]] = {
+    "accuracy": ("accuracy", "acc", "准确率", "准确度", "balanced accuracy", "平衡准确率"),
+    "precision": ("precision", "精确率", "查准率"),
+    "recall": ("recall", "召回率", "灵敏度", "sensitivity", "tpr"),
+    "specificity": ("specificity", "特异度", "tnr"),
+    "f1": ("f1", "f1-score", "f1 score", "f₁", "调和平均"),
+    "auc": ("auc", "roc auc", "曲线下面积"),
+    "rmse": ("rmse", "均方根误差"),
+    "mae": ("mae", "平均绝对误差"),
+    "mape": ("mape", "平均绝对百分比误差"),
+    "r2": ("r2", "r²", "r^2", "决定系数", "拟合优度"),
+    "cindex": ("c-index", "cindex", "一致性指数"),
+    "hr": ("hr", "hazard ratio", "风险比"),
+    "or": ("odds ratio", "优势比", "几率比"),
+    "pvalue": ("p-value", "p value", "p值", "显著性"),
+}
+
 _NUMBER_RE = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _PAPER_SCI_TEX_RE = re.compile(
@@ -368,7 +387,37 @@ def _is_structural(token: NumberToken, text: str) -> bool:
     return False
 
 
+def _metric_family(text: str) -> str | None:
+    """从 key/上下文里识别指标族；只返回第一个命中的族。"""
+    normalized = text.lower().replace("_", " ")
+    for family, terms in _METRIC_TERMS.items():
+        if any(term.lower() in normalized for term in terms):
+            return family
+    return None
+
+
+def _metric_family_near(text: str, anchor: int) -> str | None:
+    """取离数字最近的指标族。
+
+    上下文窗口会同时包含“召回率 0.93，准确率 0.88”，不能按固定顺序取第一个族；
+    否则 0.93 会被误判成 accuracy，或反过来。
+    """
+    hits: list[tuple[int, str]] = []
+    for family, terms in _METRIC_TERMS.items():
+        for term in terms:
+            for match in re.finditer(re.escape(term), text, re.I):
+                distance = min(abs(match.start() - anchor), abs(match.end() - anchor))
+                hits.append((distance, family))
+    return min(hits)[1] if hits else None
+
+
 def _matches(entry: NumberEntry, token: NumberToken) -> bool:
+    # 指标名必须对得上：上下文写“召回率 0.93”，注册表只有 accuracy=0.93 时不能算追溯成功。
+    context_start = max(0, token.start - 36)
+    context_family = _metric_family_near(token.context, token.start - context_start)
+    entry_family = _metric_family(entry.key)
+    if context_family and entry_family and context_family != entry_family:
+        return False
     try:
         # 整数 token 不能靠四舍五入“匹配”一个小数注册值：0 不应匹配 0.064。
         if token.decimals == 0 and abs(entry.value - round(entry.value)) > 1e-9:

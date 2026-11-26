@@ -323,7 +323,9 @@ def check_unicode_boxes(filepath: str) -> dict:
         dark_ratio = float((gray < 10).sum()) / gray.size
         white_ratio = float((gray > 245).sum()) / gray.size
         extreme = dark_ratio + white_ratio
-        if extreme > 0.85:
+        # 折线图/散点图本来就有大量白底（95% 很常见），不能一过 85% 就判空白。
+        # 只有接近全白/全黑（>99.5%）才按空白/损坏硬失败。
+        if extreme > 0.995:
             return {
                 "has_boxes": True,
                 "ratio": round(extreme * 100, 1),
@@ -407,8 +409,9 @@ def generate_report(png_files: list[str], solve_dir: str, thresholds: dict | Non
     }
 
 
-def render_markdown(report: dict, solve_dir: str, min_score: float) -> str:
+def render_markdown(report: dict, solve_dir: str, min_score: float, hard_failures: list[str] | None = None) -> str:
     """生成 Markdown 报告（仅在 --report 时落盘）。"""
+    failures = hard_failures or []
     average_100 = round(report["avg_score"] * 10, 1)
     lines = [
         "# [CHART] 图表质量审查报告",
@@ -432,12 +435,17 @@ def render_markdown(report: dict, solve_dir: str, min_score: float) -> str:
         "源码分析(colormap/标注/配色): 基于正则模式匹配的启发式检查 | "
         "极端像素: 像素分布分析"
     )
-    if average_100 >= min_score:
+    if average_100 >= min_score and not failures:
         lines.append(f"[PASS] **通过** {gate_tier} — 图表质量达标, 可以进入论文写作阶段")
     elif average_100 >= max(0, min_score - 20):
         lines.append(f"[WARN] **需改进** {gate_tier} — 图表质量一般, 建议修复后再进入 Phase 3")
     else:
         lines.append(f"[FAIL] **不通过** {gate_tier} — 图表质量不足, 必须修复后重新审查")
+    if failures:
+        lines.append("")
+        lines.append("**硬失败项**（平均分不能掩盖）:")
+        for failure in failures:
+            lines.append(f"- {failure}")
     lines.extend(["", f"> [INFO] {gate_explain}", "", "## 逐图详情", ""])
 
     for item in report["results"]:
@@ -542,7 +550,21 @@ def main() -> None:
     if min_score is None:
         min_score = float(get_threshold(thresholds, "figures", "minAvgScore", 80))
     average_100 = round(report["avg_score"] * 10, 1)
-    passed = average_100 >= min_score
+    min_image = float(get_threshold(thresholds, "figures", "minImageScore", 60))
+    min_dpi = float(get_threshold(thresholds, "figures", "minDpi", 300))
+    require_source = bool(get_threshold(thresholds, "figures", "requireSource", True))
+    hard_failures: list[str] = []
+    for item in report["results"]:
+        if item["overall"] * 10 < min_image:
+            hard_failures.append(f"{item['file']} 仅 {item['overall']:g}/10（逐图下限 {min_image:g}/100）")
+        if float(item.get("dpi") or 0) + 0.5 < min_dpi:
+            hard_failures.append(f"{item['file']} DPI={item.get('dpi') or 0:g} < {min_dpi:g}")
+        issues = " ".join(item.get("issues", []))
+        if any(marker in issues for marker in ("极端像素", "疑似空白", "文件过小", "尺寸过小", "无法读取")):
+            hard_failures.append(f"{item['file']} 空白/损坏/尺寸异常")
+        if require_source and item.get("details", {}).get("source_missing"):
+            hard_failures.append(f"{item['file']} 未找到绘图源码")
+    passed = average_100 >= min_score and not hard_failures
 
     report_path = None
     if args.report:
@@ -550,7 +572,7 @@ def main() -> None:
         if report_path.is_dir():
             report_path = report_path / "图表质量报告.md"
         report_path.parent.mkdir(parents=True, exist_ok=True)
-        markdown = render_markdown(report, str(root), min_score)
+        markdown = render_markdown(report, str(root), min_score, hard_failures)
         with open(report_path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(markdown)
 
@@ -560,6 +582,8 @@ def main() -> None:
             **report,
             "avg_score_100": average_100,
             "min_score": min_score,
+            "min_image_score": min_image,
+            "hard_failures": hard_failures,
             "passed": passed,
             "report": str(report_path) if report_path else None,
         }
@@ -574,6 +598,9 @@ def main() -> None:
         )
         if report_path:
             print(f"[REPORT] 报告已保存: {report_path}")
+        if hard_failures:
+            for failure in hard_failures[:5]:
+                print(f"[FAIL] {failure}")
         print("[PASS] 图表质量达标" if passed else "[FAIL] 图表质量未达标")
     sys.exit(EXIT_OK if passed else EXIT_FAIL)
 

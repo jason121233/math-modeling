@@ -66,6 +66,7 @@ const REVIEW_LOOP_FIXTURE = [
   "number_trace.py",
   "schema.py",
   "verify_all.py",
+  "check_2026c.py",
   "gates.py",
   "blind_review.py",
   "evidence.py",

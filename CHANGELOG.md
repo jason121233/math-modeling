@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.1.1 (2026-11-26)
+
+本版针对 1.1.0 审查中的“回归通过但质量假绿”做 P0/P1 修正：英文/占位门、2026 C 四问主模型、领域交付门，以及编译日志、验算分歧率、逐图下限、`--soft`、数字指标绑定、外部引用核验。
+
+### P0 主模型与路由
+
+- **M35 Q1 改为监督分类主线**：已知 `flat/mod/tv` 三类标签时，先做时频描述统计 + ≥2 种非参数检验 + 监督分类 + 分组 CV + 混淆矩阵/特征重要性；无标签才聚类。新增 wav/特征表双分支；`f02` 这类 95%+ 结构性缺失列标 `not-applicable`，不插补。
+- **M38 Q2 改为保真度主线**：三种相关系数截断负值后加权成 `F(d)`，拟合指数/logistic 退化曲线，用 Q1 后验/ROC 标定三档阈值，反解 `d_q` 并做残差 bootstrap；Urick/SNR 只作物理对照，不再当 Q2 主模型。
+- **M43 Q4 改为通讯有效性主线**：`E=∫p_r p_a ρ dA`、通讯半径、期望响应个体数、0.5→0.6/0.7 与噪声/响应率情景、样本量、回放/保护建议；Pareto 仅作成本附录，SD/地图无数据就降级。
+- **M36 Q3 补齐配对/多行为**：叫声/对照按 `trial_id` 配对 McNemar，多行为多项/Dirichlet-多项/负二项，强度/潜伏期 LMM/GLMM/AFT，随机效应按 `trial_id`+个体交叉；Cox 只在有响应时长时作主模型。
+- **M41 分组键修正**：不再要求每问都按 `penguin_id`；Q1 个体、Q2 距离/条件、Q3 trial、Q4 情景/区域，按数据结构选键。
+- **SKILL.md §3.1** 四问路由、链式硬约束与 `docs/MODEL-LIBRARY.md`、`触发词索引.md` 同步；不新增 M44–M46。
+
+### P0 门禁与模板
+
+- **英文格式门**：`check_format` 接受 `Core Formula Summary` / `Key Formulas` / `Formula Summary` 等英文标题；`check_placeholder` 增加 `TODO/TBD/FIXME/Lorem ipsum`。
+- **新增 `templates/论文/APMCM_English.tex`**：独立英文 APMCM 模板，含 Abstract、四问章节、Core Formula Summary，xelatex 实测 3 页编译通过。
+- **新增 2026 C 领域门**：`scripts/review_loop/check_2026c.py` + `templates/审稿/2026C_交付清单.md`（39 项）+ `benchmarks/apmcm/fixtures/{minimal-ok,typical-defect}/2026C`。`verify_all` 对题号/工作区含 2026C 时自动追加 `domain_2026c`；缺 Q2 保真度、Q4 有效性指数、Q3 配对检验或清单不足 39 项时不能 `all_pass`。
+
+### P1 假绿修复
+
+- `check_latex_log.py`：`undefined_references` / `missing_characters` 必须为 0，`--expect` 只放宽 `^!` 行数，不再连带放行。
+- `gate_verifier`：缺“分歧率”从 WARN 改 FAIL，报告项 PASS 不能兜底。
+- `check_figures` / `verify_all`：增加逐图下限 `minImageScore=60`、DPI≥300、无源码硬失败；空白/极端像素（>99.5%）/文件过小/尺寸异常硬失败，平均分不再掩盖单图。
+- `verify_all` / `gates` 的 `--soft`：降级项记入 `dowgraded`，`all_pass=false`、退出码 3；新增 `--soft-reason` 写入报告，soft 不是通过。
+- `number_trace`：注册 key 与正文上下文绑定指标族（accuracy/recall/F1/AUC/RMSE/R²/HR/OR 等），“召回率 0.93”不能再追到 `accuracy=0.93`。
+- `citations`：带 DOI/URL 的文献默认未本地核验，整门记 SKIP（`external_unverified`），不再给 PASS；标注 `verified/核验=true` 可跳过该提示。
+
+### 测试与升级提示
+
+- 回归：`python3 -m unittest discover -s scripts/tests -q` **293 tests OK**；`minimal-ok/2026C` 全门 `all_pass=true`；`typical-defect/2026C` 领域门 FAIL（Q2/Q4/清单）。
+- 版本载体 `package.json`、`package-lock.json`、`dsh.plugin.json`、`values/thresholds.json`、5 个 `preset.yml` 统一为 **1.1.1**。
+- 若下游硬编码“58 项检查”或“43 篇”，请改为读 `_CHECK_IDS` / 目录；2026C 新增第 11 项 `domain_2026c`。
+
 ## 1.1.0 (2026-11-26)
 
 本版在 1.0.0 的生态声学链路之上增加“高分冲刺层”：新增 **M41–M43 三篇**，模型库从 40 篇扩到 43 篇；既有 M35–M40 主模型、G1/G3 门禁逻辑不变。

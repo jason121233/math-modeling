@@ -60,10 +60,14 @@ class ExitCodeTests(unittest.TestCase):
         self.assertEqual(payload["errors"], 2)
         self.assertFalse(payload["passed"])
 
-    def test_expect_matches(self) -> None:
+    def test_expect_does_not_mask_undefined_or_missing(self) -> None:
+        """--expect 只放宽 ^! 行数；未定义引用/缺字必须仍然 FAIL。"""
         result = self._run(SAMPLE_LOG, "--expect", "2", "--json")
-        self.assertEqual(result.returncode, 0)
-        self.assertTrue(json.loads(support.decode(result.stdout))["passed"])
+        self.assertEqual(result.returncode, 1)
+        payload = json.loads(support.decode(result.stdout))
+        self.assertFalse(payload["passed"])
+        self.assertIn("未定义引用", " ".join(payload["failure_reasons"]))
+        self.assertIn("缺字", " ".join(payload["failure_reasons"]))
 
     def test_clean_log_passes(self) -> None:
         self.assertEqual(self._run("ok\n", "--json").returncode, 0)

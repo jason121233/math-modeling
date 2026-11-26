@@ -408,6 +408,7 @@ def _cmd_verify(args: argparse.Namespace, root: Path) -> int:
             args.problem,
             soft=soft,
             allow_missing=allow_missing,
+            soft_reason=args.soft_reason,
             scripts_dir=args.scripts_dir,
             thresholds_path=args.thresholds,
         )
@@ -531,7 +532,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="CHECK",
-        help="降级为 WARN 的检查项(可重复): compile/code/format/placeholder/figures/ai_taste/numbers/consistency",
+        help="降级为 WARN 的检查项(可重复): compile/code/format/placeholder/figures/ai_taste/numbers/consistency；降级不等于通过，退出码仍为 3",
+    )
+    verify_parser.add_argument(
+        "--soft-reason",
+        default="",
+        help="--soft 的理由（写入 verify 报告）",
     )
     verify_parser.add_argument(
         "--allow-missing",

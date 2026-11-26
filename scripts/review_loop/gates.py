@@ -228,8 +228,8 @@ def gate_verifier(workspace: Path, thresholds: dict[str, Any] | None = None) -> 
         checks.append(
             _check(
                 "verifier_rate",
-                "WARN",
-                "未找到形如「分歧率：8.0%」的实测值，无法按 verify 阈值判定（请写明分歧率）",
+                "FAIL",
+                "未找到形如「分歧率：8.0%」的实测值；验算报告必须写明分歧率，缺失不得判通过",
                 rate=None,
             )
         )
@@ -258,6 +258,7 @@ def gate_paper(
     scripts_dir: Path | str | None = None,
     thresholds: dict[str, Any] | None = None,
     soft: Any = (),
+    soft_reason: str = "",
 ) -> dict[str, Any]:
     """论文门禁:编译产物存在 + 论文侧检查（格式/占位符/AI 味/数字一致/跨处一致）全部通过。
 
@@ -267,9 +268,10 @@ def gate_paper(
     没写完不能算过。产物在但没验证成（缺依赖、正文过短）计入 ``unverified``，
     CLI 退出码为 3，不能当通过。
 
-    ``soft`` 与 ``verify_all`` 同义：显式降级的检查项失败降 WARN、其 SKIP 不再阻断。
-    英文论文正常参与 AI 味判定（中英文规则自动切换），只有正文过短这类"确实无法判定"
-    的情况才该用 ``--soft ai_taste``，且必须在交付摘要注明——不是为了变绿。
+    ``soft`` 与 ``verify_all`` 同义：显式降级的检查项失败降 WARN，但 **soft 不是通过**，
+    降级项记入 ``dowgraded``，``passed`` 仍为 false，CLI 退出码 3。英文论文正常参与
+    AI 味判定（中英文规则自动切换），只有正文过短这类"确实无法判定"的情况才该用
+    ``--soft ai_taste``，且必须在交付摘要注明——不是为了变绿。
     """
     allowed_missing = PAPER_ALLOWED_MISSING
     workspace = resolve_workspace(root, problem)
@@ -289,8 +291,14 @@ def gate_paper(
         allow_missing=allowed_missing,
         scripts_dir=scripts_dir,
         thresholds=thresholds,
+        soft_reason=soft_reason,
     )
-    summary = summarize_checks([artifact, *report["checks"]], soft=soft, allow_missing=allowed_missing)
+    summary = summarize_checks(
+        [artifact, *report["checks"]],
+        soft=soft,
+        allow_missing=allowed_missing,
+        soft_reason=soft_reason,
+    )
     summary.update({"gate": "paper", "passed": summary["all_pass"]})
     return summary
 
@@ -302,6 +310,7 @@ def _run_gate(
     scripts_dir: Path | str | None = None,
     thresholds: dict[str, Any] | None = None,
     soft: Any = (),
+    soft_reason: str = "",
 ) -> dict[str, Any]:
     """按子命令名分派门禁。"""
     workspace = resolve_workspace(root, problem)
@@ -310,7 +319,7 @@ def _run_gate(
         "derivation": lambda: gate_derivation(workspace),
         "coding": lambda: gate_coding(workspace),
         "verifier": lambda: gate_verifier(workspace, thresholds),
-        "paper": lambda: gate_paper(root, problem, scripts_dir, thresholds, soft),
+        "paper": lambda: gate_paper(root, problem, scripts_dir, thresholds, soft, soft_reason),
     }
     if name not in dispatch:
         raise ValueError(f"未知门禁: {name}")
@@ -331,7 +340,7 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog=(
             "verifier 门: 报告须写明「分歧率：x%」；< passBelow PASS，passBelow~failAbove 须附仲裁，> failAbove FAIL。\n"
             "paper 门包含: 编译产物存在性、check_latex_log 结果、图表/占位符/AI 味分数、数字一致性、跨处数字一致。\n"
-            "paper 门支持 --soft <检查项>（与 verify_all 同义）：确属规则不适用（如正文过短无法判定 AI 味）时显式降级。\n"
+            "paper 门支持 --soft <检查项>（与 verify_all 同义）：确属规则不适用（如正文过短无法判定 AI 味）时显式降级；soft 不是通过，退出码仍为 3。\n"
             "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 有检查项未能验证(paper 门)。"
         ),
     )
@@ -346,6 +355,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="CHECK",
         help="仅 paper 门: 降级为 WARN 的检查项(可重复),例如正文过短时降级 ai_taste",
+    )
+    parser.add_argument(
+        "--soft-reason",
+        default="",
+        help="仅 paper 门: --soft 的理由（写入报告；soft 不是通过）",
     )
     parser.add_argument("--json", action="store_true", help="输出 JSON(默认行为,保留此开关兼容调用方)")
     return parser
@@ -366,7 +380,15 @@ def main() -> None:
         sys.exit(EXIT_INPUT)
     try:
         thresholds = load_thresholds(args.thresholds)
-        payload = _run_gate(args.gate, root, args.problem, args.scripts_dir, thresholds, args.soft)
+        payload = _run_gate(
+            args.gate,
+            root,
+            args.problem,
+            args.scripts_dir,
+            thresholds,
+            args.soft,
+            args.soft_reason,
+        )
     except (ValueError, OSError) as error:
         print_json({"gate": args.gate, "passed": False, "error": str(error)})
         sys.exit(EXIT_INPUT)

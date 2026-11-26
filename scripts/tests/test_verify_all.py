@@ -154,16 +154,31 @@ class SummarizeSemanticsTests(unittest.TestCase):
         self.assertFalse(report["all_pass"])
         self.assertIn("compile", report["failed"])
 
-    def test_soft_downgrades_to_warn(self) -> None:
+    def test_all_soft_fails_are_not_pass(self) -> None:
+        """全软降级必须 all_pass=false、退出码 3，不能靠 --soft 把缺陷夹具洗成通过。"""
+        checks = [
+            {"id": "compile", "status": "FAIL", "detail": "错误多"},
+            {"id": "format", "status": "FAIL", "detail": "缺公式"},
+        ]
+        report = verify_all.summarize_checks(checks, soft=["compile", "format"], soft_reason="规则不适用")
+        self.assertFalse(report["all_pass"])
+        self.assertEqual(report["downgraded"], ["compile", "format"])
+        self.assertEqual(verify_all.exit_code_for(report), 3)
+
+    def test_soft_downgrades_but_does_not_pass(self) -> None:
+        """soft 只把失败降成 WARN；降级项记入 downgraded，整份报告不能 all_pass。"""
         report = verify_all.summarize_checks(
             [
                 {"id": "compile", "status": "FAIL", "detail": "错误多"},
                 {"id": "code", "status": "PASS", "detail": ""},
             ],
             soft=["compile"],
+            soft_reason="本机无 TeX",
         )
-        self.assertTrue(report["all_pass"])
+        self.assertFalse(report["all_pass"])
         self.assertEqual(report["warns"], ["compile"])
+        self.assertEqual(report["downgraded"], ["compile"])
+        self.assertEqual(report["soft_reason"], "本机无 TeX")
         self.assertEqual(report["blocking_checks"], ["code"])
 
 
@@ -233,6 +248,19 @@ class VerifyAllIntegrationTests(unittest.TestCase):
         json.dumps(report, ensure_ascii=False)
 
 
+    def test_2026c_adds_domain_gate(self) -> None:
+        root = support.REPO_ROOT / "benchmarks" / "apmcm" / "fixtures" / "minimal-ok"
+        report = verify_all.verify_all(root, "2026C")
+        ids = {item["id"] for item in report["checks"]}
+        self.assertIn("domain_2026c", ids)
+
+    def test_2023b_has_no_2026c_domain_gate(self) -> None:
+        root = support.REPO_ROOT / "benchmarks" / "apmcm" / "fixtures" / "minimal-ok"
+        report = verify_all.verify_all(root, "2023B")
+        ids = {item["id"] for item in report["checks"]}
+        self.assertNotIn("domain_2026c", ids)
+
+
 class FormatCheckTests(unittest.TestCase):
     """格式门：命令级匹配（不吃注释）、\\input 递归、悬空引用与重复标签。"""
 
@@ -254,6 +282,28 @@ class FormatCheckTests(unittest.TestCase):
             )
             result = verify_all.check_format(paper)
         self.assertEqual(result["status"], "PASS", result["detail"])
+
+    def test_english_formula_summary_passes(self) -> None:
+        """APMCM 英文稿用 Core Formula Summary / Key Formulas 也算有汇总节。"""
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\begin{abstract}Accuracy is 0.93 and F1 is 0.90.\\end{abstract}\n"
+                "\\section*{Core Formula Summary}\n$F(d)=0.93$。\n",
+            )
+            result = verify_all.check_format(paper)
+        self.assertEqual(result["status"], "PASS", result["detail"])
+
+    def test_english_todo_is_blocked(self) -> None:
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\begin{abstract}Accuracy is 0.93.\\end{abstract}\n"
+                "\\section{Key Formulas}\nTODO: add the fidelity equation.\n",
+            )
+            result = verify_all.check_placeholder(paper)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("TODO", result["detail"])
 
     def test_dangling_cref_and_duplicate_label_fail(self) -> None:
         with support.temp_dir() as tmp:

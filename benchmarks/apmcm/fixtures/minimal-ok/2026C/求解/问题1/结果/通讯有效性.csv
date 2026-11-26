@@ -1,0 +1,4 @@
+scenario,effectiveness_index,communication_radius,expected_responders
+base,0.63,85,12
+threshold_0.6,0.55,70,9
+noise_down,0.71,110,16

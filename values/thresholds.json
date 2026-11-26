@@ -1,6 +1,6 @@
 {
   "$comment": "UltraMath 阈值唯一来源。persona/SKILL.md/scripts 只引用此处，冲突以此为准。",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "verify": {
     "passBelow": 0.1,
     "failAbove": 0.3,
@@ -16,16 +16,18 @@
   "compile": {
     "runs": 2,
     "maxErrorLines": 0,
-    "note": "xelatex 连跑 runs 遍；论文.log 中以 '!' 开头的错误行数必须 <= maxErrorLines"
+    "note": "xelatex 连跑 runs 遍；论文.log 中以 '!' 开头的错误行数必须 <= maxErrorLines；未定义引用/缺字（Missing character）必须为 0，--expect 不能放宽"
   },
   "figures": {
     "minAvgScore": 80,
+    "minImageScore": 60,
     "minDpi": 300,
-    "note": "check_figures.py 的 avg_score 为 10 分制，门禁按百分制 avg_score*10 >= minAvgScore 判定"
+    "requireSource": true,
+    "note": "check_figures.py 的 avg_score 为 10 分制：平均分须 >= minAvgScore（百分制），且每张图 overall*10 >= minImageScore、DPI >= minDpi、必须有对应绘图源码；空白/极端像素/文件过小直接 FAIL，不再靠平均分掩盖单图缺陷"
   },
   "aiTaste": {
     "minAvgScore": 80,
-    "note": "质量分 = 100 − AI 味指数，须 >= minAvgScore；只对中文论文判定——非中文论文或中文正文不足 200 字时退出码 3（SKIP），跳过不是通过，英文竞赛论文须显式 --soft ai_taste"
+    "note": "质量分 = 100 − AI 味指数，须 >= minAvgScore；中英文均判定，正文过短（中文<200字或英文<200词）退出码 3（SKIP）。跳过不是通过；--soft ai_taste 只是记入 downgraded，退出码仍为 3"
   },
   "numbers": {
     "maxMismatch": 0,
@@ -42,7 +44,7 @@
     "maxOutOfRange": 0,
     "minDensityPer1000": 1.5,
     "submissionDate": "",
-    "note": "G3：空括号 [ ] / [ , ] 为 0；未被正文引用的文献为 0；数字引用 [n] 不得越界；每千字（中文按字、英文按词）引用数 ≥ minDensityPer1000；文献访问日期不得晚于 submissionDate（留空则读环境变量 ULTRAMATH_SUBMISSION_DATE；有访问日期但没给提交日期记 SKIP）"
+    "note": "G3：空括号 [ ] / [ , ] 为 0；未被正文引用的文献为 0；数字引用 [n] 不得越界；每千字（中文按字、英文按词）引用数 ≥ minDensityPer1000；文献访问日期不得晚于 submissionDate（留空则读环境变量 ULTRAMATH_SUBMISSION_DATE；有访问日期但没给提交日期记 SKIP）；带 DOI/URL 的文献默认未本地核验，整门记 SKIP，需人工打开链接复核"
   },
   "consistency": {
     "absoluteMaxPercent": 95,

@@ -80,6 +80,8 @@ _STRUCT_CMD_RE = re.compile(
     r"(?:\s*\[[^\]]*\])?(?:\s*\{[^{}]*\})?"
 )
 _URL_RE = re.compile(r"https?://\S+|doi:\s*\S+", re.I)
+_DOI_RE = re.compile(r"(?i)\b10\.\d{4,9}/[^\s{}]+")
+_EXTERNAL_VERIFIED_RE = re.compile(r"(?:verified|checked|核验|已核实)\s*(?:=|:|：)\s*(?:true|yes|1|是|已)", re.I)
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _LATIN_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 
@@ -408,6 +410,21 @@ def check_citations(
     if empty_brackets > max_empty:
         issues.append(f"空括号 {empty_brackets} 处（上限 {max_empty}）")
 
+    # DOI/URL 只能证明“长得像文献”，不能证明文献真实存在。本门不联网核验，
+    # 因此带外部标识但未标注核验的文献一律 SKIP，不能给 PASS。
+    external_refs: list[str] = []
+    for entry in entries:
+        if _EXTERNAL_VERIFIED_RE.search(entry.text):
+            continue
+        for match in _DOI_RE.finditer(entry.text):
+            external_refs.append(match.group(0).rstrip(".,;"))
+        for match in re.finditer(r"https?://[^\s{}]+", entry.text, re.I):
+            external_refs.append(match.group(0).rstrip(".,;"))
+    if external_refs:
+        soft_issues.append(
+            f"含 {len(external_refs)} 个 DOI/URL 未本地核验，需人工打开链接复核（示例: {external_refs[0]}）"
+        )
+
     minimum_density = float(get_threshold(thresholds, "citations", "minDensityPer1000", 1.5))
     citation_occurrences = key_occurrences + numeric_occurrences
     density = (citation_occurrences / units * 1000.0) if units else 0.0
@@ -453,6 +470,7 @@ def check_citations(
         "bibliography_entries": len(entries),
         "citation_occurrences": citation_occurrences,
         "density_per_1000": round(density, 3),
+        "external_unverified": len(external_refs),
     }
 
 

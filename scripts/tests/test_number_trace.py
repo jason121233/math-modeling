@@ -48,6 +48,26 @@ class NumberTraceTests(unittest.TestCase):
             result = self._check(tmp, _paper("目标值 0.8051，误差 3.2\\%。"), {"目标值": 0.8051, "误差": 3.2})
         self.assertEqual(result["status"], "PASS", result)
 
+    def test_metric_name_must_match_value(self) -> None:
+        """召回率 0.93 不能靠数值追到 accuracy=0.93。"""
+        with support.temp_dir() as tmp:
+            result = self._check(
+                tmp,
+                _paper("模型召回率 0.93，准确率 0.88。"),
+                {"accuracy": 0.93, "recall": 0.88},
+            )
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("0.93", result["detail"])
+
+    def test_matching_metric_name_passes(self) -> None:
+        with support.temp_dir() as tmp:
+            result = self._check(
+                tmp,
+                _paper("模型召回率 0.93，准确率 0.88。"),
+                {"accuracy": 0.88, "recall": 0.93},
+            )
+        self.assertEqual(result["status"], "PASS", result)
+
     def test_untraceable_number_fails(self) -> None:
         with support.temp_dir() as tmp:
             result = self._check(tmp, _paper("目标值 0.2622。"), {"目标值": 0.2327})

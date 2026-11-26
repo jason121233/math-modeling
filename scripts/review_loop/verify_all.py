@@ -17,6 +17,9 @@ v0.7.0 修复要点:
   SKIP（产物在、缺依赖或规则不适用而没验证成）计入 unverified，不算通过。
 - 论文侧各检查共用 ``common.collect_tex_files`` 的同一份文件集与同一套剥注释规则：
   只看从 ``论文.tex`` 沿 ``\\input`` 真正参与编译的章节，目录里的旧稿/备份稿不算论文。
+- 题号/工作区含 2026C 时追加 ``domain_2026c`` 领域门：Q1 分类/混淆/重要性、Q2
+  保真度/阈值/三类对比、Q3 配对/响应模型、Q4 有效性指数/半径/期望个体数、39 项
+  清单任一缺失都不能 ``all_pass``。
 
 退出码: 0 全部通过 / 1 存在阻断失败或必备产物缺失 / 2 输入或环境错误 /
 3 有检查项未能验证（缺依赖、规则不适用；必须人工复核，不得并入 0）。
@@ -57,6 +60,7 @@ from review_loop.common import (  # noqa: E402
 )
 from review_loop.consistency import check_consistency  # noqa: E402
 from review_loop.citations import check_citations  # noqa: E402
+from review_loop.check_2026c import check_2026c  # noqa: E402
 from review_loop.number_trace import check_traceability  # noqa: E402
 
 setup_stdio()
@@ -109,6 +113,10 @@ _PLACEHOLDER_MARKERS: tuple[tuple[str, str], ...] = (
     ("张某某", "参考文献作者仍是模板占位"),
     ("李某某", "参考文献作者仍是模板占位"),
     ("王某某", "参考文献作者仍是模板占位"),
+    ("TODO", "仍有 TODO 待办"),
+    ("TBD", "仍有 TBD 待定"),
+    ("FIXME", "仍有 FIXME 待修"),
+    ("Lorem ipsum", "仍有 Lorem ipsum 占位文本"),
 )
 
 # 流程图占位：模板画的是「步骤1…步骤9」九宫格。单看一个"步骤1"可能是正文里
@@ -278,12 +286,20 @@ def check_compile(
     errors = payload.get("errors")
     if not isinstance(errors, int):
         return {"id": "compile", "status": "ERROR", "detail": "check_latex_log 未返回 errors 计数"}
-    status = "PASS" if errors <= max_errors else "FAIL"
+    undefined = payload.get("undefined_references")
+    missing = payload.get("missing_characters")
+    undefined = undefined if isinstance(undefined, int) else -1
+    missing = missing if isinstance(missing, int) else -1
+    status = "PASS" if errors <= max_errors and undefined == 0 and missing == 0 else "FAIL"
     detail = (
         f"错误行数={errors}(上限 {max_errors});"
         f"未定义引用={payload.get('undefined_references', '?')};"
         f"Missing character={payload.get('missing_characters', '?')}"
     )
+    if undefined != 0:
+        detail += "；未定义引用必须为 0"
+    if missing != 0:
+        detail += "；缺字必须为 0"
     return {"id": "compile", "status": status, "detail": detail}
 
 
@@ -421,8 +437,20 @@ def check_format(paper_dir: Path) -> dict[str, Any]:
                 issues.append(f"{path.name}: 含 {literal}{suffix}")
 
     combined = "\n".join(texts.values())
-    if "核心公式汇总" not in combined:
-        issues.append("缺核心公式汇总节 (B9)")
+    summary_titles = (
+        "核心公式汇总",
+        "Core Formula Summary",
+        "Key Formulas",
+        "Formula Summary",
+        "Summary of Key Formulas",
+    )
+    if not any(
+        title in combined
+        if not title.isascii()
+        else re.search(re.escape(title), combined, re.I)
+        for title in summary_titles
+    ):
+        issues.append("缺核心公式汇总节 (B9；中文「核心公式汇总」或英文 Core Formula Summary/Key Formulas)")
 
     abstract = _abstract_body(texts.get(main, ""), texts, main)
     if abstract is None:
@@ -471,7 +499,7 @@ def check_placeholder(paper_dir: Path) -> dict[str, Any]:
     for path in collect_tex_files(paper_dir):
         text = strip_tex_comments(read_text(path))
         for literal, reason in _PLACEHOLDER_MARKERS:
-            if literal in text:
+            if re.search(re.escape(literal), text, re.I):
                 report(path.name, reason)
         steps = sorted({int(value) for value in _STEP_RE.findall(text)})
         if len(steps) >= 3:
@@ -515,12 +543,41 @@ def check_figures(
     if not isinstance(average, (int, float)):
         return {"id": "figures", "status": "ERROR", "detail": "check_figures 未返回 avg_score"}
     minimum = float(get_threshold(thresholds, "figures", "minAvgScore", 80))
+    min_image = float(get_threshold(thresholds, "figures", "minImageScore", 60))
+    require_source = bool(get_threshold(thresholds, "figures", "requireSource", True))
+    min_dpi = float(get_threshold(thresholds, "figures", "minDpi", 300))
+    items = payload.get("results")
+    if not isinstance(items, list) or not items:
+        return {"id": "figures", "status": "ERROR", "detail": "check_figures 未返回逐图 results"}
+    failures: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("file") or item.get("name") or "?")
+        overall = item.get("overall")
+        if isinstance(overall, (int, float)) and float(overall) * 10 < min_image:
+            failures.append(f"{name} 仅 {float(overall):g}/10（逐图下限 {min_image:g}/100）")
+        issues = " ".join(str(value) for value in item.get("issues") or [])
+        if any(marker in issues for marker in ("极端像素", "疑似空白", "文件过小", "尺寸过小", "无法读取")):
+            failures.append(f"{name} 空白/损坏/尺寸异常")
+        details = item.get("details") if isinstance(item.get("details"), dict) else {}
+        if require_source and details.get("source_missing"):
+            failures.append(f"{name} 未找到绘图源码")
+        dpi = item.get("dpi")
+        dpi_value = float(dpi) if isinstance(dpi, (int, float)) else 0.0
+        if dpi_value + 0.5 < min_dpi:
+            failures.append(f"{name} DPI={dpi_value:g} < {min_dpi:g}")
     average_100 = round(float(average) * 10, 1)
-    status = "PASS" if average_100 >= minimum else "FAIL"
+    if average_100 < minimum:
+        failures.append(f"平均分 {average_100:g}/100 < {minimum:g}")
+    status = "PASS" if not failures else "FAIL"
+    detail = f"平均分={average}/10({average_100:.0f}/100,阈值 {minimum:g})"
+    if failures:
+        detail += "；" + "；".join(failures[:5])
     return {
         "id": "figures",
         "status": status,
-        "detail": f"平均分={average}/10({average_100:.0f}/100,阈值 {minimum:g})",
+        "detail": detail,
     }
 
 
@@ -751,6 +808,7 @@ def summarize_checks(
     checks: list[dict[str, Any]],
     soft: Any = (),
     allow_missing: Any = (),
+    soft_reason: str = "",
 ) -> dict[str, Any]:
     """汇总检查结果。
 
@@ -758,7 +816,8 @@ def summarize_checks(
       记入 ``missing`` 并阻断通过——否则「整个 论文/ 目录不存在」会假绿；
     - SKIP（产物存在但缺依赖，没能真正验证）也计入 skipped，但**不算通过**，
       单独记入 ``unverified``——"该有结果却没有"不能当通过；
-    - soft 名单里的检查项失败降级 WARN 且不阻断。
+    - soft 名单里的检查项失败降级 WARN，但 ``--soft`` 只是"不判失败"，
+      不等于"通过"：降级项记入 ``dowgraded``，整份报告不能 all_pass，退出码 3。
     """
     soft_set = {str(item) for item in (soft or [])}
     allowed_missing = set(_DEFAULT_ALLOWED_MISSING) | {str(item) for item in (allow_missing or ())}
@@ -769,6 +828,7 @@ def summarize_checks(
     unverified: list[str] = []
     warns: list[str] = []
     blocking: list[str] = []
+    downgraded: list[str] = []
     executed_pass = False
 
     for item in checks:
@@ -779,10 +839,12 @@ def summarize_checks(
         status = str(check.get("status", "ERROR"))
         if is_blocking:
             blocking.append(check_id)
-        elif status in _FAILED_STATUSES:
-            check["status"] = "WARN"
-            check["detail"] = f"{check.get('detail', '')}(--soft 降级)".strip()
-            status = "WARN"
+        elif status != "PASS":
+            downgraded.append(check_id)
+            if status in _FAILED_STATUSES:
+                check["status"] = "WARN"
+                check["detail"] = f"{check.get('detail', '')}(--soft 降级，不是通过)".strip()
+                status = "WARN"
         if status in _SKIPPED_STATUSES:
             skipped.append(check_id)
             if status == "SKIP" and is_blocking:
@@ -799,7 +861,7 @@ def summarize_checks(
 
     return {
         "checks": result_checks,
-        "all_pass": not failed and executed_pass and not unverified and not missing,
+        "all_pass": not failed and executed_pass and not unverified and not missing and not downgraded,
         "failed": failed,
         "skipped": skipped,
         "skipped_count": len(skipped),
@@ -808,8 +870,15 @@ def summarize_checks(
         "warns": warns,
         "blocking_checks": blocking,
         "soft": sorted(soft_set),
+        "soft_reason": soft_reason.strip(),
+        "downgraded": sorted(downgraded),
         "allow_missing": sorted(allowed_missing),
     }
+
+
+def _is_2026c(problem: str, workspace: Path) -> bool:
+    """题号或工作区名含 2026C（允许空格/连字符）时启用领域门。"""
+    return bool(re.search(r"2026\s*[-_]?c\b", f"{problem} {workspace.name}", re.I))
 
 
 def verify_all(
@@ -817,6 +886,7 @@ def verify_all(
     problem: str,
     soft: Any = (),
     allow_missing: Any = (),
+    soft_reason: str = "",
     scripts_dir: Path | str | None = None,
     thresholds: dict[str, Any] | None = None,
     thresholds_path: Path | str | None = None,
@@ -840,7 +910,9 @@ def verify_all(
         check_citations(workspace, paper_dir, resolved_thresholds, submission_date),
         check_consistency(paper_dir, resolved_thresholds, workspace),
     ]
-    report = summarize_checks(checks, soft, allow_missing)
+    if _is_2026c(problem, workspace):
+        checks.append(check_2026c(workspace))
+    report = summarize_checks(checks, soft, allow_missing, soft_reason)
     report.update(
         {
             "problem": problem,
@@ -874,7 +946,8 @@ def _build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "检查项: " + ", ".join(_CHECK_IDS) + "\n"
-            "默认所有检查项都参与阻断；--soft 列出的检查项失败只记 WARN，其 SKIP/N/A 也不再阻断。\n"
+            "默认所有检查项都参与阻断；--soft 列出的检查项失败只记 WARN，但 soft 不是通过："
+            "降级项记入 downgraded，整份报告 all_pass=false、退出码 3。\n"
             "N/A（前置产物缺失）计入 skipped；除 compile 外的必备产物缺失记 missing 并阻断，"
             "可用 --allow-missing 显式豁免。\n"
             "SKIP（产物在但缺依赖或规则不适用，没真正验证）计入 skipped/unverified，不算通过。\n"
@@ -897,6 +970,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="降级为 WARN 的检查项(可重复或逗号分隔): " + ", ".join(_CHECK_IDS),
     )
     parser.add_argument(
+        "--soft-reason",
+        default="",
+        help="--soft 的理由（记录在报告里；soft 降级不等于通过，整份报告仍按 exit 3）",
+    )
+    parser.add_argument(
         "--allow-missing",
         action="append",
         default=[],
@@ -917,12 +995,16 @@ def _build_parser() -> argparse.ArgumentParser:
 def exit_code_for(report: dict[str, Any]) -> int:
     """把 verify_all 报告映射为退出码（engine verify 等调用方复用同一口径）。
 
-    0 通过 / 3 有检查项未能验证（无失败、无缺失，但存在 unverified）/ 1 其余不通过。
+    0 通过 / 3 有检查项未能验证（无失败、无缺失，但存在 unverified 或 soft 降级）/ 1 其余不通过。
     """
     if report.get("all_pass"):
         return EXIT_OK
-    if not report.get("failed") and not report.get("missing") and report.get("unverified"):
-        # 产物在、依赖缺：没真正验证过，按"跳过"退出，绝不冒充通过
+    if (
+        not report.get("failed")
+        and not report.get("missing")
+        and (report.get("unverified") or report.get("downgraded"))
+    ):
+        # 产物在、依赖缺或 soft 降级：没真正验证过，按"跳过"退出，绝不冒充通过
         return EXIT_SKIP
     return EXIT_FAIL
 
@@ -938,6 +1020,7 @@ def main() -> None:
             args.problem,
             soft=soft,
             allow_missing=allow_missing,
+            soft_reason=args.soft_reason,
             scripts_dir=args.scripts_dir,
             thresholds_path=args.thresholds,
             submission_date=args.submission_date,

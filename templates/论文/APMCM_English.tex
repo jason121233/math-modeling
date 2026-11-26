@@ -1,0 +1,162 @@
+% APMCM English paper template (standalone, xelatex)
+% Compile: xelatex APMCM_English.tex  (run twice for refs)
+% Replace all {{...}} placeholders before submission; leave no unresolved placeholders.
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{lmodern}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue}
+\setlength{\parskip}{0.4em}
+\setlength{\parindent}{0pt}
+
+\title{\textbf{Acoustic Communication of African Penguins:\\
+Classification, Fidelity, Response and Effectiveness}}
+\author{Team \#{{teamid}}}
+\date{{{date}}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This paper addresses the four linked tasks of acoustic communication in African
+penguins: call classification, propagation fidelity, behavioural response, and
+communication effectiveness. We use {{nrecords}} call records from
+{{nfiles}} data files. For Task 1, we compare time--frequency statistics of
+the three call types (\texttt{flat}, \texttt{mod}, \texttt{tv}) with at least
+two non-parametric tests, and train a supervised classifier with grouped
+cross-validation; the macro-F1 is {{f1}}. For Task 2, we define a composite
+fidelity index from three correlation coefficients, fit its decay with distance,
+and invert three recognition thresholds to obtain an effective communication
+distance of {{deff}} m (95\% CI {{dci}}). For Task 3, paired call--control
+trials are analysed with McNemar's test and a multinomial response model. For
+Task 4, we combine recognition and response probabilities into a
+communication-effectiveness index, estimate the expected number of responding
+individuals, and evaluate threshold and noise scenarios. The results provide
+quantified guidance for playback design and habitat protection.
+\end{abstract}
+
+\section{Problem Restatement}
+% Summarise the four tasks in your own words; cite the official problem statement.
+{{problemrestatement}} The framework follows standard acoustic-survey practice
+\cite{ref1,ref2}.
+
+\section{Assumptions and Notation}
+\begin{table}[htbp]
+\centering
+\caption{Main notation.}
+\begin{tabular}{ll}
+\toprule
+Symbol & Meaning \\
+\midrule
+$d$ & playback distance (m) \\
+$F(d)$ & composite fidelity at distance $d$ \\
+$p_r(d)$ & probability of correct recognition \\
+$p_a(d)$ & conditional probability of a behavioural response \\
+$E$ & communication-effectiveness index \\
+$R$ & effective communication radius (m) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Data and Quality Control}
+We audit sampling rate, duration, missingness, duplicate identifiers, and class
+counts before modelling. A column missing in more than 95\% of records is
+reported as not-applicable and is not imputed. In the 2026 C data, \texttt{f02}
+is present only for 24 \texttt{tv} records; it is excluded from pooled tests and
+described only within that subset.
+
+\section{Task 1: Call Classification}
+We report median and interquartile range of structural and continuous features
+by call type. Kruskal--Wallis tests with Dunn post-hoc comparisons and
+Holm correction are used for continuous features; chi-square or Fisher tests
+are used for categorical proportions. Effect sizes accompany every $p$-value.
+A supervised classifier (random forest or multinomial logistic regression) is
+evaluated with grouped cross-validation; the confusion matrix and per-class
+recall are reported. Clustering is used only as a sanity check when labels are
+available.
+
+\section{Task 2: Fidelity and Effective Distance}
+For each playback recording, three correlation coefficients are computed
+between the original and received call. After truncating negative correlations
+at zero, the composite fidelity is
+\begin{equation}
+F(d)=\frac{\sum_{j=1}^{3} w_j \max(0,r_j(d))}{\sum_{j=1}^{3} w_j},
+\end{equation}
+where the weights $w_j$ are obtained by CRITIC or validation-set AUC and are
+reported with a sensitivity analysis. We fit exponential and logistic decay
+curves and select the form by AICc and leave-one-out cross-validation. Three
+recognition thresholds are calibrated from the Task 1 posterior/ROC analysis;
+the effective distance for threshold $F_q$ is $d_q=F^{-1}(F_q)$. Residual
+bootstrap gives 95\% confidence intervals. Urick/SNR propagation is used only
+as a physical cross-check.
+
+\section{Task 3: Behavioural Response}
+Each call trial is paired with a control trial. We build a 2$\times$2 table of
+response versus no-response and apply McNemar's test,
+\begin{equation}
+\chi^2=\frac{(|b-c|-1)^2}{b+c},
+\end{equation}
+where $b$ and $c$ are the discordant pairs. Multinomial logistic regression
+models the response category (head-up, call, approach); trial-level counts use
+Dirichlet-multinomial or negative-binomial regression when overdispersion is
+present. Latency and intensity are analysed with linear or generalised linear
+mixed models, with crossed random effects for trial and individual. Cox models
+are used only when a genuine time-to-response endpoint with censoring exists.
+
+\section{Task 4: Communication Effectiveness}
+The effectiveness index integrates recognition and response probabilities over
+the area:
+\begin{equation}
+E=\int_A p_r(d)\,p_a(d)\,\rho(d)\,dA,
+\end{equation}
+with $\rho$ the local density. The effective radius is the largest distance
+satisfying $p_r(d)p_a(d)\ge q$. The expected number of responding individuals
+is $N_{\mathrm{eff}}=\rho\pi R^2$ for uniform density, or a weighted sum over
+individuals when coordinates are available. We evaluate recognition thresholds
+0.5, 0.6 and 0.7, a 6 dB noise reduction, and a 20\% change in response
+probability. Sample-size calculations use the proportion and McNemar formulas
+with finite-population correction where appropriate.
+
+\section{Sensitivity and Robustness}
+We vary fidelity weights, decay-curve form, recognition thresholds, noise level,
+and response probability. For each scenario we recompute $R$, $N_{\mathrm{eff}}$
+and their bootstrap intervals. Conclusions that reverse under plausible
+perturbations are reported as conditional, not definitive.
+
+\section{Model Evaluation}
+The model is evaluated by out-of-sample predictive performance, residual
+diagnostics, calibration, and interval coverage. Limitations include
+unmeasured individual heterogeneity, playback equipment differences, and
+extrapolation beyond observed distances.
+
+\section*{Core Formula Summary}
+\begin{align}
+F(d)&=\frac{\sum_j w_j\max(0,r_j(d))}{\sum_j w_j},\\
+F(d)&=c+(F_0-c)e^{-kd}\quad\text{or}\quad F(d)=\frac{L}{1+e^{k(d-d_{50})}},\\
+d_q&=F^{-1}(F_q),\\
+\chi^2_{\mathrm{McNemar}}&=\frac{(|b-c|-1)^2}{b+c},\\
+E&=\int_A p_r(d)p_a(d)\rho(d)\,dA,\\
+N_{\mathrm{eff}}&=\rho\pi R^2.
+\end{align}
+
+\section{Recommendations}
+Playback design should use the call type with the most robust distant fidelity,
+prefer low-noise periods, and verify the effective radius with a planned number
+of playback points. Protection should place noise buffers around the estimated
+radius; if no habitat map is available, we provide a rule-based zoning table
+rather than a fabricated map.
+
+\begin{thebibliography}{9}
+\bibitem{ref1} {{reference1}}
+\bibitem{ref2} {{reference2}}
+\end{thebibliography}
+
+\appendix
+\section{Code and Data Availability}
+All scripts, random seeds, and result tables are provided in the supplementary
+repository. The analysis is reproducible with the pinned environment.
+
+\end{document}

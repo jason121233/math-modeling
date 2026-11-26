@@ -174,11 +174,12 @@ class VerifierGateTests(unittest.TestCase):
         self.assertEqual(gates._rate_verdict(24.0, {"verify": {"passBelow": 0.05, "failAbove": 0.25}})[0], "SUSPECT")
         self.assertEqual(gates._rate_verdict(26.0, {"verify": {"passBelow": 0.05, "failAbove": 0.25}})[0], "FAIL")
 
-    def test_missing_rate_is_warn_not_fail(self) -> None:
+    def test_missing_rate_fails(self) -> None:
+        """SKILL 要求验算报告必须写分歧率；缺分歧率不能再靠 report 的 PASS 混过去。"""
         result = self._run("# 验算报告\n\n全部关键数值一致，未发现差异。\n" + "说明" * 80)
-        self.assertTrue(result["passed"], result)
-        self.assertEqual(result["checks"][1]["status"], "WARN")
-        self.assertIn("分歧率", result["checks"][1]["detail"])
+        self.assertFalse(result["passed"], result)
+        self.assertEqual(result["checks"][1]["status"], "FAIL")
+        self.assertIn("必须写明分歧率", result["checks"][1]["detail"])
 
     def test_too_short_report_fails(self) -> None:
         result = self._run("分歧率：5%")
@@ -241,18 +242,15 @@ class PaperGateTests(unittest.TestCase):
         self.assertEqual(result["unverified"], ["ai_taste"], result)
         self.assertEqual(gates.exit_code_for_gate(result), 3)
 
-    def test_soft_ai_taste_lowers_exit_code_to_zero(self) -> None:
-        """显式 --soft ai_taste（确属规则不适用）后，paper 门与 verify_all 口径一致：0。
-
-        0.7.4 的 paper 门没有 --soft 入口，英文论文/短正文必然 3——同一工作区
-        verify_all 能给 0、gates 只能给 3，交付时无从对齐。这里锁定两条入口同口径。
-        """
+    def test_soft_ai_taste_is_skip_not_pass(self) -> None:
+        """显式 --soft ai_taste 只把 SKIP 记成降级；paper 门仍 exit 3，不能变绿。"""
         with support.temp_dir() as tmp:
             self._short_paper_workspace(tmp)
-            result = gates.gate_paper(Path(tmp), "2026A", soft=("ai_taste",))
+            result = gates.gate_paper(Path(tmp), "2026A", soft=("ai_taste",), soft_reason="正文过短")
         self.assertEqual(result["failed"], [])
         self.assertEqual(result["unverified"], [], result)
-        self.assertEqual(gates.exit_code_for_gate(result), 0)
+        self.assertEqual(result["downgraded"], ["ai_taste"], result)
+        self.assertEqual(gates.exit_code_for_gate(result), 3)
         statuses = {item["id"]: item["status"] for item in result["checks"]}
         self.assertEqual(statuses["ai_taste"], "SKIP")  # SKIP 就是 SKIP，不改写成 PASS
         self.assertFalse(
@@ -267,7 +265,7 @@ class PaperGateTests(unittest.TestCase):
                 SCRIPT, "paper", "2026A", "--root", tmp, "--soft", "ai_taste", "--json"
             )
             wrong = support.run_script(SCRIPT, "framework", "2026A", "--root", tmp, "--soft", "ai_taste", "--json")
-        self.assertEqual(ok.returncode, 0, support.decode(ok.stdout))
+        self.assertEqual(ok.returncode, 3, support.decode(ok.stdout))
         self.assertEqual(wrong.returncode, 2)
         self.assertIn("仅 paper 门", json.loads(support.decode(wrong.stdout))["error"])
 

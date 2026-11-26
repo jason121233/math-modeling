@@ -1,0 +1,4 @@
+distance,fidelity,call_type
+10,0.92,flat
+50,0.71,flat
+100,0.55,mod

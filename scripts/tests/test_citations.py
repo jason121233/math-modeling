@@ -60,6 +60,20 @@ class CitationGateTests(unittest.TestCase):
         self.assertEqual(result["empty_brackets"], 0)
         self.assertEqual(result["bibliography_entries"], 2)
 
+    def test_external_doi_is_skip_not_pass(self) -> None:
+        """带 DOI/URL 但未本地核验，只能 SKIP；不能靠结构合法就判 PASS。"""
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2022.001.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\end{thebibliography}\n"
+        )
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper_body(bib=bib), submission_date="2025-09-30")
+        self.assertEqual(result["status"], "SKIP", result)
+        self.assertEqual(result["external_unverified"], 1)
+        self.assertIn("未本地核验", result["detail"])
+
     def test_empty_bracket_fails(self) -> None:
         body = _paper_body().replace("输出写入结果文件", "输出写入结果文件 [ ]")
         with support.temp_dir() as tmp:

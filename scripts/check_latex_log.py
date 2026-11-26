@@ -12,10 +12,11 @@
 
 ``--expect N`` 是错误行数的**上限**：``errors <= N`` 才通过（默认取
 values/thresholds.json 的 ``compile.maxErrorLines``，即 0），超过则退出码 1。
-（v0.7.4 修正：旧版用 ``==`` 比较，``--expect 2`` 遇到 1 个错误行反而判不通过，
-与阈值键名 maxErrorLines、note 里的"<= maxErrorLines"和模板 README 的"放宽允许条数"都矛盾。）
+**未定义引用 ``undefined_references`` 与 ``missing_characters`` 必须为 0**；
+``--expect`` 不能把它们放宽，否则含“Reference undefined / Missing character”
+的日志会假绿。
 
-退出码: 0 通过 / 1 不通过（错误行数 > expect）/ 2 输入或环境错误。
+退出码: 0 通过 / 1 不通过（错误行数 > expect，或存在未定义引用/缺字）/ 2 输入或环境错误。
 """
 
 from __future__ import annotations
@@ -128,12 +129,20 @@ def main() -> None:
             print(f"[FAIL] --expect 不能为负数: {expected}")
         sys.exit(EXIT_INPUT)
     counts = analyze_log(text)
-    passed = counts["errors"] <= expected  # 上限语义：允许 0..N 个错误行
+    failure_reasons: list[str] = []
+    if counts["errors"] > expected:
+        failure_reasons.append(f"错误行 {counts['errors']} > 上限 {expected}")
+    if counts["undefined_references"]:
+        failure_reasons.append(f"未定义引用 {counts['undefined_references']} 处")
+    if counts["missing_characters"]:
+        failure_reasons.append(f"缺字 {counts['missing_characters']} 处")
+    passed = not failure_reasons
     result = {
         "file": str(log_path),
         **counts,
         "max_error_lines": expected,
         "expected_errors": expected,
+        "failure_reasons": failure_reasons,
         "passed": passed,
     }
 
