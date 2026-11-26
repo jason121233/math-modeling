@@ -1,5 +1,8 @@
 ﻿true_label,predicted_label,count
-flat,flat,30
-flat,mod,2
-mod,mod,20
-tv,tv,25
+flat,flat,36
+flat,mod,4
+mod,flat,3
+mod,mod,35
+mod,tv,2
+tv,mod,2
+tv,tv,38

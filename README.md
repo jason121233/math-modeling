@@ -200,11 +200,11 @@ python "$SKILL_ROOT/scripts/review_loop/blind_review.py" . --require-award
 ```bash
 # 语料：17 道赛题（2020–2024 A/B/C + 2024 中文赛）+ 11 篇官方选登优秀论文节选
 python scripts/fetch_apmcm_corpus.py --check      # 校验已入库语料的 sha256
-python scripts/bench_apmcm.py --self-test         # 合规样例 vs 缺陷样例的判别力自检
+python scripts/bench_apmcm.py --self-test         # 格式样例 vs 缺陷样例的判别力自检
 python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评测.md
 ```
 
-评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。1.3.0 起默认 `--self-test` 只跑 **APMCM 2026C（非洲企鹅/生态声学）** 的 minimal-ok 与 typical-defect 两套夹具；2023B 夹具保留为向后兼容，不再进入默认自检。当前基线：合规样例 **100.0**，缺陷样例 **23.8**，分差 **76.2**（断言要求合规样例门禁拿到本机可验证的上限、缺陷样例门禁不得达到上限，且合规 ≥60、分差 ≥20；缺 Pillow/numpy 时未验证项以 `[SKIP]` 列出）。1.3.1 起编译门按内容哈希缓存，本机首次冷跑两套夹具约 161 秒，缓存命中后约 6 秒。 1.3.2 起可加 `--online` 对夹具 `online_checks.json` 做显式联网核对；默认仍离线，联网 `SKIP` 以退出码 3 区分，不混入 100 分基线。
+评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。1.3.3 起默认 `--self-test` 跑 **APMCM 2026C（非洲企鹅/生态声学）** 的 1 个格式样例 + 7 个缺陷夹具（typical-defect 与 defect-pdf/log/numbers/citations/source/ai）；2023B 夹具保留为向后兼容，不再进入默认自检。当前基线：格式样例 **100.0**，缺陷样例 **23.2**，分差 **76.8**（断言要求格式样例 ≥80、每个缺陷夹具低于格式样例至少 30 分、且逐维度差距 ≥10；缺 Pillow/numpy 时未验证项以 `[SKIP]` 列出）。1.3.1 起编译门按内容哈希缓存，本机首次冷跑 8 套夹具约 11 分钟，缓存命中后大幅缩短。 1.3.2 起可加 `--online` 对夹具 `online_checks.json` 做显式联网核对；默认仍离线，联网 `SKIP` 以退出码 3 区分，不混入 100 分基线。
 
 语料缺口不掩饰，逐条记在 `benchmarks/apmcm/MISSING.md`（部分附件在微云、获奖论文只有节选、奖项等级不可考）。评测器测的是结构、数字、可复现性与门禁噪声，**不判断模型对不对**。
 

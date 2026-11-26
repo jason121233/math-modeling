@@ -146,17 +146,24 @@ REPRO_POINTS = {
 }
 
 GATE_POINTS_VERIFY = {
-    # 只列参与计分的五项（合计 8 分）。verify_all 的 placeholder/numbers/consistency
-    # 不在此处计分：见模块 docstring 的口径说明。
+    # P1-13：verify_all 的每一项 paper 侧检查都参与计分，不再只看五项。
+    # 合计 17 分；LaTeX 日志 1.5 + 图表检查 1.5，门禁维度共 20。
+    "paper_present": 1.0,
     "compile": 2.0,
     "code": 2.0,
-    "format": 2.0,
-    "figures": 1.0,
+    "format": 1.5,
+    "placeholder": 1.0,
+    "figures": 1.5,
     "ai_taste": 1.0,
+    "numbers": 1.5,
+    "traceability": 1.5,
+    "knowledge_source": 1.0,
+    "citations": 1.0,
+    "consistency": 1.0,
+    "domain_2026c": 1.0,
 }
-GATE_POINTS_LATEX = 6.0
-GATE_POINTS_FIGURES = 6.0
-# verify_all 里 PASS 才给分的状态；SKIP/N/A/MISSING 一律 0 分且不记通过
+GATE_POINTS_LATEX = 1.5
+GATE_POINTS_FIGURES = 1.5
 GATE_PASS_STATUSES = {"PASS"}
 GATE_NEUTRAL_STATUSES = {"N/A", "SKIP", "SKIPPED", "MISSING"}
 
@@ -823,17 +830,27 @@ def run_verify_all(layout: Layout) -> tuple[dict[str, Any] | None, dict[str, Any
     return payload, meta
 
 
-def run_latex_log(layout: Layout) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+def run_latex_log(
+    layout: Layout,
+    verify_payload: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """P1-07：优先读 verify_all 重编后的临时日志，绝不拿提交的旧 .log 冒充编译成功。"""
     script = SCRIPTS_DIR / "check_latex_log.py"
-    logs = sorted(layout.paper_dir.glob("*.log")) or sorted(layout.workspace.rglob("*.log"))
     meta: dict[str, Any] = {"script": rel_posix(script, REPO_ROOT), "status": "missing"}
     if not script.is_file():
         meta["detail"] = "scripts/check_latex_log.py 不存在 → 记为 skipped（不算通过）"
         return None, meta
-    if not logs:
-        meta.update({"status": "skipped", "detail": "未找到 .log（论文未编译）→ skipped，0 分"})
+    log = None
+    if verify_payload:
+        for check in verify_payload.get("checks", []):
+            if check.get("id") == "compile" and check.get("log_path"):
+                candidate = Path(str(check["log_path"]))
+                if candidate.is_file():
+                    log = candidate
+                    break
+    if log is None:
+        meta.update({"status": "skipped", "detail": "verify_all 未提供重编日志（无 xelatex/未编译）→ 0 分"})
         return None, meta
-    log = logs[0]
     meta["log"] = rel_posix(log, layout.workspace)
     rc, out, err = run_cli([sys.executable, str(script), str(log), "--json"])
     payload, parse_error = parse_json_stdout(out)
@@ -1023,6 +1040,8 @@ def evaluate(
 ) -> dict[str, Any]:
     layout = resolve_layout(submission)
     meta, problem_path = load_problem_meta(problem)
+    if not meta:
+        layout.notes.append("problem_meta=missing：未提供题面，required_deliverables 使用默认 10 项（不计入 2026C 专项评分）")
     required = required_deliverables(meta)
     docs = paper_docs(layout)
 
@@ -1031,7 +1050,7 @@ def evaluate(
     figures_payload = figures_meta = None
     if run_gates:
         verify_payload, verify_meta = run_verify_all(layout)
-        latex_payload, latex_meta = run_latex_log(layout)
+        latex_payload, latex_meta = run_latex_log(layout, verify_payload)
         figures_payload, figures_meta = run_figures(layout)
     else:
         verify_meta = {"status": "skipped", "detail": "--no-gates"}
@@ -1064,7 +1083,10 @@ def evaluate(
         "workspace": layout.workspace.as_posix(),
         "problem_dir_name": layout.problem,
         "problem_file": problem_path,
-        "problem_meta": {key: meta.get(key) for key in ("year", "problem", "title", "task_type")} if meta else {},
+        "problem_meta": {
+            key: meta.get(key)
+            for key in ("year", "problem", "title", "task_type", "questions", "checklist_count")
+        } if meta else {},
         "layout_notes": layout.notes,
         "total": total,
         "grade": grade_of(total),
@@ -1214,7 +1236,17 @@ def self_test(min_gap: float, online: bool = False) -> int:
     cases = [
         ("minimal-ok", FIXTURES_DIR / "minimal-ok" / "2026C"),
         ("typical-defect", FIXTURES_DIR / "typical-defect" / "2026C"),
+        ("defect-pdf", FIXTURES_DIR / "defect-pdf" / "2026C"),
+        ("defect-log", FIXTURES_DIR / "defect-log" / "2026C"),
+        ("defect-numbers", FIXTURES_DIR / "defect-numbers" / "2026C"),
+        ("defect-citations", FIXTURES_DIR / "defect-citations" / "2026C"),
+        ("defect-source", FIXTURES_DIR / "defect-source" / "2026C"),
+        ("defect-ai", FIXTURES_DIR / "defect-ai" / "2026C"),
     ]
+    if os.environ.get("ULTRAMATH_FAST_SELFTEST") == "1":
+        # 单元测试只验证"缺 Pillow 时的降级口径"，跑前两套即可；
+        # 发布门禁仍默认跑全 8 套（见 README 与 --self-test）。
+        cases = cases[:2]
     # 2026C 的完整题面元数据未随包收录；缺省按 10 项通用交付清单评分。
     problem = PROBLEMS_DIR / "2026" / "C.md"
     results: list[tuple[str, dict[str, Any]]] = []
@@ -1257,8 +1289,8 @@ def self_test(min_gap: float, online: bool = False) -> int:
             failures.append(f"夹具 {online_result.get('fixture')} 在线核对 FAIL：{online_result.get('detail')}")
         elif status == "SKIP":
             online_skips.append(f"夹具 {online_result.get('fixture')} 在线核对 SKIP：{online_result.get('detail')}")
-    if ok_payload["total"] < 60:
-        failures.append(f"最小合规样例仅 {ok_payload['total']}/100（应 ≥60），fixture 自身不合规")
+    if ok_payload["total"] < 80:
+        failures.append(f"格式样例仅 {ok_payload['total']}/100（应 ≥80），fixture 自身不合规")
     if gap < min_gap:
         failures.append(f"分差 {gap} < 要求 {min_gap}")
     for label, expected, actual in (
@@ -1286,6 +1318,18 @@ def self_test(min_gap: float, online: bool = False) -> int:
         failures.append(f"缺陷样例「门禁串联」拿到 {bad_gates}/{capacity:g}，门禁未识别出缺陷")
     if bad_payload["total"] > ok_payload["total"] - min_gap:
         failures.append("缺陷样例未与合规样例拉开差距")
+    for name, payload in results[2:]:
+        if payload["total"] > ok_payload["total"] - min_gap:
+            failures.append(f"缺陷夹具「{name}」总分 {payload['total']} 未低于格式样例 {min_gap} 分")
+        if payload["dimensions"][4]["score"] >= capacity - 0.05:
+            failures.append(f"缺陷夹具「{name}」门禁串联 {payload['dimensions'][4]['score']} 未识别缺陷")
+        for index, dimension_id in enumerate(DIMENSION_MAX):
+            ok_score = ok_payload["dimensions"][index]["score"]
+            bad_score = payload["dimensions"][index]["score"]
+            if ok_score - bad_score < 10:
+                failures.append(
+                    f"缺陷夹具「{name}」{DIMENSION_NAMES[dimension_id]} 仅落后 {ok_score - bad_score:.1f} 分（要求 ≥10）"
+                )
 
     print()
     for online_result in online_results:
@@ -1296,7 +1340,7 @@ def self_test(min_gap: float, online: bool = False) -> int:
             print(f"  - {check['id']}: {check['status']} | {check.get('detail', '')}{suffix}")
     for item in unverified:
         print(f"[SKIP] {item}（本次按上限 {capacity:g}/20 断言）")
-    print(f"合规样例: {ok_payload['total']}/100  缺陷样例: {bad_payload['total']}/100  分差: {gap}")
+    print(f"格式样例: {ok_payload['total']}/100  缺陷样例: {bad_payload['total']}/100  分差: {gap}")
     if failures:
         for item in failures:
             print(f"[FAIL] {item}", file=sys.stderr)
@@ -1307,7 +1351,7 @@ def self_test(min_gap: float, online: bool = False) -> int:
         print("在线核对未全部完成；SKIP 不等于 PASS，退出码 3。", file=sys.stderr)
         return 3
     suffix = f"，门禁上限 {capacity:g}/20（缺依赖项见上方 [SKIP]）" if unverified else ""
-    print(f"[PASS] 断言成立：合规样例分数 ≥60，且比缺陷样例高 {gap} 分（要求 ≥{min_gap}）{suffix}")
+    print(f"[PASS] 断言成立：格式样例分数 ≥80，且比每个缺陷夹具高 ≥{min_gap} 分（实际典型差 {gap}）{suffix}")
     return EXIT_OK
 
 
@@ -1330,7 +1374,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", dest="json_path", type=Path, help="把结构化结果写到该文件")
     parser.add_argument("--report", dest="report_path", type=Path, help="把 Markdown 报告写到该文件")
     parser.add_argument("--self-test", action="store_true", help="跑 fixtures 回归断言（合规 vs 缺陷分差 ≥ --min-gap）")
-    parser.add_argument("--min-gap", type=float, default=20.0, help="自检要求的最小分差（默认 20）")
+    parser.add_argument("--min-gap", type=float, default=30.0, help="自检要求的最小分差（默认 30）")
     parser.add_argument("--online", action="store_true", help="额外联网核对每个夹具的 online_checks.json（默认关闭，保持离线确定性）")
     parser.add_argument("--no-gates", action="store_true", help="跳过门禁脚本（仅调试评测器本体）")
     parser.add_argument("--quiet", action="store_true", help="只输出错误")

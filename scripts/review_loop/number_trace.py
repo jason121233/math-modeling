@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import csv
+import hashlib
 import json
 import math
 import re
@@ -115,6 +117,9 @@ class NumberEntry:
     file: str
     ordinal: int = 0
     decimals: int = 0
+    source_sha256: str = ""
+    source_row: int | None = None
+    source_key: str = ""
 
 
 @dataclass
@@ -132,6 +137,7 @@ class Registry:
     entries: list[NumberEntry] = field(default_factory=list)
     aliases: dict[str, list[NumberEntry]] = field(default_factory=dict)
     conflicts: list[dict[str, Any]] = field(default_factory=list)
+    source_issues: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
 
 
@@ -267,6 +273,9 @@ def _flatten(
             source=_source_of(node),
             file=file,
             decimals=_decimals_of_value(node[value_key]),
+            source_sha256=str(node.get("sha256") or node.get("哈希") or "").strip(),
+            source_row=_parse_row(node.get("sourceRow") or node.get("行号") or node.get("row")),
+            source_key=str(node.get("sourceKey") or node.get("键") or "").strip(),
         )
         out.append(entry)
         aliases.setdefault(path[-1] if path else key, []).append(entry)
@@ -276,6 +285,112 @@ def _flatten(
         if str(child_key).strip().lower() in _META_KEYS:
             continue
         _flatten(child, [*path, str(child_key)], file, out, aliases)
+
+
+def _parse_row(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        row = int(value)
+    except (TypeError, ValueError):
+        return None
+    return row if row >= 1 else None
+
+
+def _source_number_equal(left: float, right: float) -> bool:
+    return abs(left - right) <= max(1e-9, 1e-6 * max(abs(left), abs(right), 1.0))
+
+
+def _csv_has_value(path: Path, value: float, key: str, source_row: int | None) -> bool:
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, UnicodeError, csv.Error):
+        return False
+    if not rows:
+        return False
+    normalized_key = _norm_for_source(key.split(".")[-1] if key else "")
+    candidates = rows
+    if source_row is not None and 1 <= source_row <= len(rows):
+        candidates = [rows[source_row - 1]]
+    for row in candidates:
+        numeric = []
+        for column, raw in row.items():
+            number = _parse_scalar(raw)
+            if number is not None:
+                numeric.append((column, number, raw))
+        matched = []
+        if normalized_key:
+            matched = [
+                item for item in numeric
+                if normalized_key and normalized_key in _norm_for_source(item[0])
+            ]
+        for _column, number, _raw in (matched or numeric):
+            if _source_number_equal(number, value):
+                return True
+    return False
+
+
+def _json_has_value(node: Any, value: float, key: str) -> bool:
+    normalized_key = _norm_for_source(key.split(".")[-1] if key else "")
+    if isinstance(node, bool) or node is None:
+        return False
+    if isinstance(node, (int, float)):
+        return _source_number_equal(float(node), value)
+    if isinstance(node, str):
+        number = _parse_scalar(node)
+        return number is not None and _source_number_equal(number, value)
+    if isinstance(node, list):
+        return any(_json_has_value(item, value, key) for item in node)
+    if isinstance(node, dict):
+        for child_key, child in node.items():
+            if normalized_key and normalized_key not in _norm_for_source(str(child_key)):
+                # 仍然允许按值搜索；key 只做优先匹配，不能因为 key 不同就漏掉合法同值
+                pass
+            if _json_has_value(child, value, key):
+                return True
+    return False
+
+
+def _norm_for_source(text: str) -> str:
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", text.lower())
+
+
+def _validate_source(workspace: Path, entry: NumberEntry) -> str | None:
+    source = entry.source.strip().replace("\\", "/")
+    if not source:
+        return f"{entry.key}: 缺来源"
+    if source.startswith("/") or re.match(r"^[A-Za-z]:", source) or ".." in Path(source).parts:
+        return f"{entry.key}: 来源必须是工作区内相对路径: {source}"
+    candidate = (workspace / source).resolve()
+    try:
+        relative = candidate.relative_to(workspace.resolve())
+    except ValueError:
+        return f"{entry.key}: 来源越界: {source}"
+    if relative.parts and relative.parts[0] != "求解":
+        return f"{entry.key}: 来源必须在 求解/**/结果/ 下: {source}"
+    if "结果" not in relative.parts or candidate.suffix.lower() not in {".csv", ".json"}:
+        return f"{entry.key}: 来源必须是 求解/**/结果/*.csv|*.json: {source}"
+    if not candidate.is_file():
+        return f"{entry.key}: 来源文件不存在: {source}"
+    if entry.source_sha256:
+        try:
+            digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        except OSError as error:
+            return f"{entry.key}: 来源不可读: {error}"
+        if digest.lower() != entry.source_sha256.lower():
+            return f"{entry.key}: 来源哈希不匹配: {source}"
+    if candidate.suffix.lower() == ".csv":
+        if not _csv_has_value(candidate, entry.value, entry.source_key or entry.key, entry.source_row):
+            return f"{entry.key}: CSV 来源找不到同值 {entry.value:g}: {source}"
+    else:
+        try:
+            payload = json.loads(read_text(candidate))
+        except (OSError, ValueError) as error:
+            return f"{entry.key}: JSON 来源不可读: {error}"
+        if not _json_has_value(payload, entry.value, entry.source_key or entry.key):
+            return f"{entry.key}: JSON 来源找不到同值 {entry.value:g}: {source}"
+    return None
 
 
 def load_registry(workspace: Path) -> Registry:
@@ -293,6 +408,11 @@ def load_registry(workspace: Path) -> Registry:
 
     for index, entry in enumerate(registry.entries, start=1):
         entry.ordinal = index
+
+    for entry in registry.entries:
+        issue = _validate_source(workspace, entry)
+        if issue:
+            registry.source_issues.append(issue)
 
     by_key: dict[str, list[NumberEntry]] = {}
     for entry in registry.entries:
@@ -440,10 +560,18 @@ def _extract_tokens(text: str, already_stripped: bool = False) -> list[NumberTok
 
 def _is_structural(token: NumberToken, text: str) -> bool:
     value = token.value
-    if abs(value - round(value)) < 1e-9 and 1900 <= value <= 2100:
-        return True
     before = text[max(0, token.start - 18): token.start]
     after = text[token.end: token.end + 24]
+    # P0-04：1900–2100 的整数只有在明确年份上下文才放行。
+    # “样本总数为 2026 段”不是年份，必须继续参与溯源。
+    if abs(value - round(value)) < 1e-9 and 1900 <= value <= 2100:
+        if re.match(r"^\s*(?:年|年度|年份)", after):
+            return True
+        if re.search(r"(?:年|年度|年份)\s*$", before):
+            return True
+        # 年份区间“2023–2025 年”的第二个数由前一数字上下文兜住
+        if re.search(r"(?:19|20)\d{2}\s*[-–—~至]\s*$", before):
+            return True
     # 0-1 变量、0–1 规划这类方法记号，负号不是结果的符号
     if value < 0 and before.rstrip()[-1:].isdigit():
         return True
@@ -469,8 +597,6 @@ def _is_structural(token: NumberToken, text: str) -> bool:
         return True
     # 月份/日期：2023 年 1 月至 6 月、7 月数据
     if 1 <= abs(value) <= 31 and re.match(r"^\s*(?:月|日)", after):
-        return True
-    if _YEAR_RE.fullmatch(str(int(value))) and _YEAR_RE.search(before + after):
         return True
     return False
 
@@ -642,6 +768,8 @@ def check_traceability(
         issues.append("未知占位 key: " + ", ".join(unknown_placeholders[:5]))
     if malformed:
         issues.append("{{key}} 占位括号不配对")
+    if registry.source_issues:
+        issues.append(f"来源回源失败 {len(registry.source_issues)} 处: " + "; ".join(registry.source_issues[:5]))
     max_key_conflicts = int(get_threshold(thresholds, "traceability", "maxKeyConflicts", 0))
     if len(registry.conflicts) > max_key_conflicts:
         issues.append(
@@ -684,6 +812,7 @@ def check_traceability(
         "untraceable": untraceable,
         "registry_keys": len({entry.key for entry in registry.entries}),
         "key_conflicts": registry.conflicts,
+        "source_issues": registry.source_issues,
         "placeholders": len(placeholders),
         "unknown_placeholders": unknown_placeholders,
         "precision_warnings": precision_warnings,

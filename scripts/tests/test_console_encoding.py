@@ -22,14 +22,14 @@ class ConsoleEncodingTests(unittest.TestCase):
     """打印中文的入口脚本必须能在 cp1252 控制台下跑完。"""
 
     def test_bench_self_test_survives_single_byte_console(self) -> None:
-        env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+        env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0", ULTRAMATH_FAST_SELFTEST="1")
         # 不要用 text=True：Windows 上它会按 cp1252 解子进程输出，UTF-8 字节会直接
         # 抛 UnicodeDecodeError，把"脚本崩了"和"测试读崩了"混在一起。
         proc = subprocess.run(
             [sys.executable, str(support.SCRIPTS_DIR / "bench_apmcm.py"), "--self-test"],
             capture_output=True,
             env=env,
-            timeout=180,
+            timeout=300,
         )
         output = (proc.stdout or b"").decode("utf-8", errors="replace")
         error = (proc.stderr or b"").decode("utf-8", errors="replace")

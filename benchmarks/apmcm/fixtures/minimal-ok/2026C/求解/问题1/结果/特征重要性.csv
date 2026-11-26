@@ -1,4 +1,4 @@
 ﻿feature,importance
-f0,0.31
-duration,0.22
-centroid,0.15
+mean_flat,0.1
+mean_mod,0.0
+mean_tv,0.1

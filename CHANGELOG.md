@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.3.3 (2026-11-27)
+
+本版按《dsh-ultramath 1.3.0 需修改清单》修复对抗审查暴露的门禁后门与夹具失真；不新增模型库、不改 M01–M43、不改五阶段流程。
+
+### P0 门禁后门
+- `--allow-missing` 白名单只剩 `compile/figures/paper`，`paper` 必须配 `--allow-no-paper`；`paper_present` 成为独立闸，论文侧 8 项至少 4 项 PASS 才放行。
+- `check_compile` 不再用 `-no-pdf`，临时目录必须真实产出 PDF，并与提交 PDF 比较页数、可提取文字量、标题/摘要前缀与 mtime；空白/假 PDF 直接 FAIL。
+- `gate_paper` 复用同一 PDF 真实性检查；`chain._column` 去掉反向子串匹配；`number_trace` 要求来源必须落在 `求解/**/结果/*.csv|json` 并可回查同值，冻结数字用 `freeze_stamp.py` 回源补 hash/row。
+
+### 真实 minimal-ok
+- 重建 2026C 夹具：120 段声学数据、40 个配对 trial、5 个情景的原始 CSV，四个可复算脚本、真实结果表/图、5 页 PDF 与同步日志；论文数字与结果表一致。
+- `verify_all 2026C` 13 项（含 domain_2026c）全 PASS；`gates paper/framework/derivation/verifier` 全 PASS。
+
+### Bench 负样例
+- `--self-test` 默认跑 8 套夹具：1 格式样例 + typical-defect + defect-pdf/log/numbers/citations/source/ai；每个缺陷夹具总分 <60，要求 `min_gap=30`、格式样例 ≥80、逐维度领先 ≥10。
+- 自检基线：格式 100.0 / 缺陷 23.2 / 分差 76.8。
+
+### 领域与文本门
+- `check_2026c` 增加 Q1 宽矩阵、Q2 别名统一、Q4 拆表、`\section*{摘要}` 支持；清单/证据索引强锚点；Q1–Q4 数值重算。
+- `blind_review` evidence ≥20 字符且含节号/表号/图号/数字/原文；三席雷同证据判 invalid。
+- `check_latex_log` 要求 `Output written on ...` 与编译入口；`check_ai_taste` 增加中文段落模板检测；`citations` 拆分 `external_unverified` 与 `unverified_bibliography`。
+- `templates/审稿/评分卡.md`、`SKILL.md` 与代码统一：verifier 缺分歧率 FAIL、evidence ≥20 字符、`--allow-missing` 仅 compile/figures。
 ## 1.3.2 (2026-11-27)
 
 本版为夹具补“可选的联网当前情况核对”，不改变默认离线确定性，不改模型库编号与五阶段流程。

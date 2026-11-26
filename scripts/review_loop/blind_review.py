@@ -54,6 +54,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -195,11 +196,13 @@ def _parse_dimensions(seat: str, payload: dict[str, Any]) -> tuple[list[dict[str
                 )
 
         evidence = str(dim.get("evidence", "") or "").strip()
-        if len(evidence) < 4:
-            issues.append(f"席 {seat}: {label} 缺 evidence（盲评必须引原文）")
+        if len(evidence) < 20:
+            issues.append(f"席 {seat}: {label} 的 evidence 少于 20 字符（需引节号/表号/图号/数字/原文）")
+        elif not re.search(r'(?:§\s*\d+(?:\.\d+)*|第\s*\d+\s*[节章]|表\s*\d+|图\s*\d+|\d+(?:\.\d+)?\s*[%％]?|["“][^"”]{6,}["”])', evidence):
+            issues.append(f"席 {seat}: {label} 的 evidence 未命中节号/表号/图号/数字/原文引号")
 
         if dim_id and score is not None and weight is not None:
-            parsed.append({"id": dim_id, "score": score, "weight": weight})
+            parsed.append({"id": dim_id, "score": score, "weight": weight, "evidence": evidence})
 
     if expected:
         missing_dims = sorted(set(expected) - {item["id"] for item in parsed})
@@ -260,6 +263,34 @@ def _dimension_table(validated: dict[str, list[dict[str, Any]]]) -> dict[str, di
         for dim in dimensions:
             table.setdefault(dim["id"], {})[seat] = round(dim["score"], 2)
     return table
+
+
+def _evidence_texts(payload: dict[str, Any]) -> set[str]:
+    raw = _raw_dimensions(payload)
+    if not isinstance(raw, list):
+        return set()
+    tokens: set[str] = set()
+    for dim in raw:
+        if not isinstance(dim, dict):
+            continue
+        text = str(dim.get("evidence", "") or "")
+        # 字符二元组做 Jaccard：中文分词不可靠，二元组足以识别复制粘贴
+        compact = re.sub(r"\s+", "", text).lower()
+        tokens.update(compact[index:index + 2] for index in range(max(0, len(compact) - 1)))
+    return tokens
+
+
+def _evidence_jaccard(payloads: dict[str, dict[str, Any]]) -> list[tuple[str, str, float]]:
+    pairs: list[tuple[str, str, float]] = []
+    seats = sorted(payloads)
+    for left_index, left in enumerate(seats):
+        for right in seats[left_index + 1:]:
+            a = _evidence_texts(payloads[left])
+            b = _evidence_texts(payloads[right])
+            union = a | b
+            score = len(a & b) / len(union) if union else 0.0
+            pairs.append((left, right, score))
+    return pairs
 
 
 def review(
@@ -325,6 +356,14 @@ def review(
             recheck[dim_id] = scores
         elif spread < NEAR_IDENTICAL_SPREAD:
             near_identical.append(dim_id)
+
+    # P1-05：三席盲评不能只换名字。任一维度三席分数几乎一致，或三席 evidence 高度重叠，判无效。
+    if len(near_identical) >= 3:
+        issues.append(f"近同维度 {len(near_identical)} 个（{', '.join(sorted(near_identical))}），三席评分不是独立盲评")
+    jaccard_pairs = _evidence_jaccard(payloads)
+    for left, right, score in jaccard_pairs:
+        if score > 0.8:
+            issues.append(f"席 {left}/{right} evidence Jaccard={score:.2f}>0.80，疑似复制粘贴")
 
     degraded = len(payloads) < len(SEAT_IDS)
     # 席位不足：到场席位数 < 要求席位数。--seats 1/2 时缺的席位不再算 incomplete，只标 degraded。

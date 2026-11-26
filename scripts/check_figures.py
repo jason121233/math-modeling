@@ -698,6 +698,24 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def audit_figure_references(root: Path) -> list[str]:
+    """P3-05：PNG 是否被正文 \\includegraphics 引用；孤立图给出警告（不直接改分数）。"""
+    paper_dirs = [root / "论文", root.parent / "论文", root.parent.parent / "论文"]
+    tex_files: list[Path] = []
+    for directory in paper_dirs:
+        if directory.is_dir():
+            tex_files.extend(sorted(directory.glob("*.tex")))
+    if not tex_files:
+        return []
+    text = "\n".join(read_text(path) for path in tex_files if path.is_file())
+    warnings: list[str] = []
+    for png in _collect_pngs(root, "*.png"):
+        stem = png.stem
+        if not re.search(r"includegraphics(?:\[[^\]]*\])?\{[^}]*" + re.escape(stem) + r"[^}]*\}", text):
+            warnings.append(f"{png.name} 未在论文 \\includegraphics 中引用（孤立图）")
+    return warnings
+
+
 def main() -> None:
     """CLI 入口。"""
     parser = _build_parser()
@@ -758,6 +776,7 @@ def main() -> None:
         if require_source and item.get("details", {}).get("source_missing"):
             hard_failures.append(f"{item['file']} 未找到绘图源码")
     passed = average_100 >= min_score and not hard_failures
+    reference_warnings = audit_figure_references(root)
 
     report_path = None
     if args.report:
@@ -777,6 +796,7 @@ def main() -> None:
             "min_score": min_score,
             "min_image_score": min_image,
             "hard_failures": hard_failures,
+            "reference_warnings": reference_warnings,
             "passed": passed,
             "report": str(report_path) if report_path else None,
         }

@@ -103,6 +103,15 @@ TEMPLATE_PHRASES = [
 # 问题罗列模式
 PROBLEM_LIST_PATTERN = re.compile(r"针对问题[一二三四五六七八九十\d]")
 
+# P1-09：中文排比/八股词表（不是“涉嫌 AI”，而是模板化写作的硬信号）
+PARALLEL_PHRASES = [
+    "其一", "其二", "其三", "其四",
+    "一方面", "另一方面",
+    "不仅", "而且",
+    "既", "又",
+    "显著提高", "有效提升", "具有重要意义", "提供参考",
+]
+
 # ── LaTeX 感知的正文抽取 ────────────────────────────────────
 # v0.7.0 修复：旧版直接在 .tex 源码上做"句首 5 字符"统计，`\begin{`/`\input`/
 # `\memb...` 这类命令片段被当成重复句式，任何结构完整的论文都会拿 0 质量分。
@@ -372,6 +381,55 @@ def check_problem_list(text: str, prose: str | None = None) -> dict:
     }
 
 
+def check_parallelism_zh(text: str, prose: str | None = None) -> dict:
+    """中文八股排比：其一/其二、首先/其次/再次/最后、一方面/另一方面等。"""
+    target = _prose_of(text, prose)
+    found = []
+    for phrase in PARALLEL_PHRASES:
+        count = target.count(phrase)
+        if count:
+            found.append({"phrase": phrase, "count": count})
+    triad = all(word in target for word in ("首先", "其次", "最后"))
+    if triad:
+        found.append({"phrase": "首先/其次/最后", "count": 1})
+    total = sum(item["count"] for item in found)
+    return {
+        "name": "中文排比/八股",
+        "found": found,
+        "total": total,
+        "score": min(30, total * 3),
+    }
+
+
+def _paragraphs_zh(prose: str) -> list[str]:
+    return [p.strip() for p in prose.split("\n") if len(_CJK_RE.findall(p)) >= 20]
+
+
+def check_paragraph_uniformity_zh(text: str, prose: str | None = None) -> dict:
+    """连续 4 段首句 4 字相同或句数相同，说明段落是模板批量生成的。"""
+    target = _prose_of(text, prose)
+    paragraphs = _paragraphs_zh(target)
+    if len(paragraphs) < 4:
+        return {"name": "段落模板化", "found": [], "total": 0, "score": 0}
+    starts = [re.sub(r"^[\s，。；：、！？\-—]+", "", p)[:4] for p in paragraphs]
+    sentence_counts = [len(re.split(r"[。！？；!?;]", p)) for p in paragraphs]
+    hits: list[str] = []
+    for index in range(len(paragraphs) - 3):
+        if len(starts[index]) >= 2 and len(set(starts[index:index + 4])) == 1:
+            hits.append(f"连续 4 段首句相同: {starts[index]}")
+            break
+    for index in range(len(paragraphs) - 3):
+        if len(set(sentence_counts[index:index + 4])) == 1:
+            hits.append(f"连续 4 段句数相同: {sentence_counts[index]}")
+            break
+    return {
+        "name": "段落模板化",
+        "found": [{"phrase": item, "count": 1} for item in hits],
+        "total": len(hits),
+        "score": min(20, len(hits) * 10),
+    }
+
+
 def check_sentence_repetition(text: str, prose: str | None = None) -> dict:
     """检测句式重复度（只在中文正文上统计，命令/数学不计入）。"""
     sentences = prose_sentences(_prose_of(text, prose))
@@ -545,8 +603,10 @@ def analyze_file(filepath: str | Path, language: str = "zh") -> dict:
             check_ai_phrases(text, prose),
             check_template_phrases(text, prose),
             check_problem_list(text, prose),
+            check_parallelism_zh(text, prose),
             check_sentence_repetition(text, prose),
             check_paragraph_length(text, prose),
+            check_paragraph_uniformity_zh(text, prose),
         ]
         words = 0
     total_score = min(100, sum(check["score"] for check in checks))

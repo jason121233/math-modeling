@@ -108,7 +108,13 @@ _CHECK_IDS = (
 
 # --allow-missing 只允许豁免“论文侧可选检查”；code 是建模竞赛的必备产物，
 # 不允许用 --allow-missing code 把整个 求解/ 目录豁免掉。
-_ALLOW_MISSING_WHITELIST = frozenset(set(_CHECK_IDS) - {"code"})
+# 1.3.3 起只允许环境类 compile/figures；paper 是特殊闸，必须与 --allow-no-paper
+# 同时使用才生效，不能靠 --allow-missing paper 单独把“没论文”洗成通过。
+_ALLOW_MISSING_WHITELIST = frozenset({"compile", "figures", "paper"})
+_PAPER_SIDE_CHECKS = frozenset(
+    {"format", "placeholder", "ai_taste", "numbers", "traceability", "knowledge_source", "citations", "consistency"}
+)
+_PAPER_MIN_PASS = 4
 
 # 模板自带的示例正文与占位标记。只匹配"渲染出来"的文字——注释已被
 # strip_tex_comments 剥掉，所以模板里保留的讲解注释不会误报。
@@ -444,7 +450,24 @@ def _read_compile_cache(key: str) -> Path | None:
     return log_path
 
 
-def _write_compile_cache(key: str, log_path: Path) -> None:
+def _cache_dir(key: str) -> Path | None:
+    root = _compile_cache_root()
+    if root is None:
+        return None
+    path = root / key
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _cached_pdf(key: str) -> Path | None:
+    directory = _cache_dir(key)
+    if directory is None:
+        return None
+    path = directory / "论文.pdf"
+    return path if path.is_file() and path.stat().st_size > 0 else None
+
+
+def _write_compile_cache(key: str, log_path: Path, pdf_path: Path | None = None) -> None:
     root = _compile_cache_root()
     if root is None:
         return
@@ -466,6 +489,94 @@ def _write_compile_cache(key: str, log_path: Path) -> None:
         pass
 
 
+def _plain_tex_text(text: str) -> str:
+    """提取标题/摘要里的可读文字，供 PDF 命中检查。"""
+    text = re.sub(r"\\[a-zA-Z@]+\*?(?:\[[^]]*\])?(?:\{[^{}]*\})?", "", text)
+    text = text.replace("{", "").replace("}", "")
+    return re.sub(r"\\s+", " ", text).strip()
+
+
+def _paper_head_text(paper_dir: Path) -> tuple[str, str]:
+    tex = paper_dir / "论文.tex"
+    if not tex.is_file():
+        return "", ""
+    text = strip_tex_comments(read_text(tex))
+    title = re.search(r"\\title\s*\{([^{}]+)\}", text)
+    abstract = re.search(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", text, re.S)
+    if abstract is None:
+        abstract = re.search(r"\\(?:sub)*section\*?\s*\{\s*摘要\s*\}(.*?)(?=\\(?:sub)*section|\\begin\{keywords\}|\\end\{document\})", text, re.S)
+    return (
+        _plain_tex_text(title.group(1)) if title else "",
+        _plain_tex_text(abstract.group(1)) if abstract else "",
+    )
+
+
+def _pdf_probe(path: Path) -> dict[str, Any]:
+    """PyMuPDF 取页数/文字；缺依赖时返回 error，不静默通过。"""
+    if not path.is_file():
+        return {"exists": False, "pages": 0, "text": "", "error": "文件不存在"}
+    try:
+        import fitz  # type: ignore
+    except ImportError:
+        return {"exists": True, "pages": 0, "text": "", "error": "缺 PyMuPDF，无法读取 PDF 内容"}
+    try:
+        doc = fitz.open(path)
+        pages = int(doc.page_count)
+        text = "\n".join(page.get_text() for page in doc)
+        doc.close()
+    except Exception as error:  # noqa: BLE001 - 第三方 PDF 解析错误统一转成 FAIL 证据
+        return {"exists": True, "pages": 0, "text": "", "error": f"PDF 不可解析: {error}"}
+    return {"exists": True, "pages": pages, "text": text, "error": ""}
+
+
+def _compact_text(text: str) -> str:
+    return re.sub(r"\s+", "", _plain_tex_text(text)).lower()
+
+
+def _pdf_artifact_issues(paper_dir: Path, reference_pdf: Path | None = None) -> tuple[list[str], dict[str, Any]]:
+    """P0-02：提交 PDF 必须非空、可提取文字、含标题/摘要前 20 字，且与临时重编 PDF 同页数。"""
+    pdf_path = paper_dir / "论文.pdf"
+    issues: list[str] = []
+    info: dict[str, Any] = {}
+    probe = _pdf_probe(pdf_path)
+    info["pages"] = probe.get("pages")
+    info["text_chars"] = len(probe.get("text") or "")
+    if probe.get("error"):
+        issues.append(str(probe["error"]))
+        return issues, info
+    if int(probe.get("pages") or 0) < 1:
+        issues.append("PDF 页数必须 ≥1")
+    if len(re.sub(r"\s+", "", probe.get("text") or "")) < 200:
+        issues.append("PDF 可提取文字 <200 字符（空白/图片 PDF）")
+    title, abstract = _paper_head_text(paper_dir)
+    compact_pdf = _compact_text(probe.get("text") or "")
+    for label, source in (("标题", title), ("摘要", abstract)):
+        head = _compact_text(source)[:20]
+        if head and head not in compact_pdf:
+            issues.append(f"PDF 未命中{label}前 20 字")
+    if not title and not abstract:
+        issues.append("论文无标题/摘要，无法核对 PDF 内容")
+    tex_files = collect_tex_files(paper_dir)
+    if tex_files:
+        newest = max(path.stat().st_mtime for path in tex_files)
+        if pdf_path.stat().st_mtime + 1.0 < newest:
+            issues.append("论文.pdf 早于 .tex 源文件，未同步更新")
+    if reference_pdf is not None:
+        ref = _pdf_probe(reference_pdf)
+        if ref.get("error"):
+            issues.append(f"临时重编 PDF 不可读: {ref['error']}")
+        else:
+            info["reference_pages"] = ref.get("pages")
+            info["reference_text_chars"] = len(ref.get("text") or "")
+            if int(ref.get("pages") or 0) != int(probe.get("pages") or 0):
+                issues.append(f"PDF 页数 {probe.get('pages')} 与临时重编 {ref.get('pages')} 不一致")
+            ref_len = len(re.sub(r"\s+", "", ref.get("text") or ""))
+            cur_len = len(re.sub(r"\s+", "", probe.get("text") or ""))
+            if ref_len and cur_len and not (0.75 <= cur_len / ref_len <= 1.25):
+                issues.append(f"PDF 文字长度 {cur_len} 与临时重编 {ref_len} 差异过大")
+    return issues, info
+
+
 def _rebuild_log(
     paper_dir: Path,
     scripts_dir: Path,
@@ -481,10 +592,12 @@ def _rebuild_log(
     if not tex.is_file():
         return None, "无 论文.tex", False
     key = _compile_cache_key(paper_dir, scripts_dir, max_errors, runs)
+    cached_pdf = None
     if key:
         cached = _read_compile_cache(key)
-        if cached is not None:
-            return cached, None, True
+        cached_pdf = _cached_pdf(key)
+        if cached is not None and cached_pdf is not None:
+            return cached, cached_pdf, None, True
     temp_dir = Path(tempfile.mkdtemp(prefix="ultramath-tex-"))
     started = time.time()
     env = os.environ.copy()
@@ -496,7 +609,6 @@ def _rebuild_log(
         xelatex,
         "-interaction=nonstopmode",
         "-halt-on-error",
-        "-no-pdf",
         "-output-directory",
         str(temp_dir),
         "./" + tex.name,
@@ -522,18 +634,21 @@ def _rebuild_log(
         except OSError:
             pass
     log_path = temp_dir / "论文.log"
+    pdf_path = temp_dir / "论文.pdf"
     if not log_path.is_file():
         tail = (result.stderr or result.stdout or "").strip().splitlines()[-1:] or [""]
-        return None, f"未生成日志: {tail[0][:160]}", False
+        return None, None, f"未生成日志: {tail[0][:160]}", False
+    if not pdf_path.is_file() or pdf_path.stat().st_size == 0:
+        return log_path, None, "编译完成但未生成 论文.pdf", False
     try:
         log_text = read_text(log_path)
     except OSError as error:
         return None, f"日志不可读: {error}", False
     if _TEX_ENV_ERROR_RE.search(log_text):
-        return log_path, "TeX 环境缺模板/宏包/字体，未完成重编", False
+        return log_path, pdf_path, "TeX 环境缺模板/宏包/字体，未完成重编", False
     if key:
-        _write_compile_cache(key, log_path)
-    return log_path, None, False
+        _write_compile_cache(key, log_path, pdf_path)
+    return log_path, pdf_path, None, False
 
 
 def check_compile(
@@ -547,7 +662,7 @@ def check_compile(
     if tex_files:
         newest = max(path.stat().st_mtime for path in tex_files)
         max_errors = int(get_threshold(thresholds, "compile", "maxErrorLines", 0))
-        rebuilt_log, env_error, cache_hit = _rebuild_log(
+        rebuilt_log, rebuilt_pdf, env_error, cache_hit = _rebuild_log(
             paper_dir,
             scripts_dir,
             int(get_threshold(thresholds, "compile", "maxSeconds", 120)),
@@ -556,10 +671,12 @@ def check_compile(
         )
         if rebuilt_log is not None and env_error is None:
             result = _compile_log_payload(rebuilt_log, scripts_dir, thresholds)
-            pdf_path = paper_dir / "论文.pdf"
-            if pdf_path.is_file() and pdf_path.stat().st_mtime + 1.0 < newest:
+            pdf_issues, pdf_info = _pdf_artifact_issues(paper_dir, reference_pdf=rebuilt_pdf)
+            if pdf_issues:
                 result["status"] = "FAIL"
-                result["detail"] = "论文.pdf 早于 .tex 源文件，未同步更新；" + result["detail"]
+                result["detail"] = "PDF 内容/同步: " + "; ".join(pdf_issues) + "；" + result["detail"]
+            result["pdf"] = pdf_info
+            result["log_path"] = str(rebuilt_log)
             result["detail"] = ("已命中编译缓存；" if cache_hit else "已重编两遍；") + result["detail"]
             if cache_hit:
                 result["compile_cache_hit"] = True
@@ -645,6 +762,32 @@ def _is_path_division(node: ast.BinOp) -> bool:
     return False
 
 
+_ABS_PATH_RE = re.compile(r"^(?:/|[A-Za-z]:[\\/]|~[\\/])")
+
+
+def _literal_write_call(calls: list[ast.Call]) -> bool:
+    """write_csv(...) 的第二参数若全为字面量，是硬编码不是计算。"""
+    for call in calls:
+        name = _call_name(call.func)
+        if name.split(".")[-1] not in {"write_csv", "write_json"}:
+            continue
+        if len(call.args) < 2:
+            continue
+        body = call.args[-1]
+        if isinstance(body, (ast.List, ast.Tuple)):
+            elements = body.elts
+            if elements and all(isinstance(item, ast.Constant) for item in elements):
+                return True
+            if all(
+                isinstance(item, (ast.List, ast.Tuple))
+                and item.elts
+                and all(isinstance(cell, ast.Constant) for cell in item.elts)
+                for item in elements
+            ):
+                return True
+    return False
+
+
 def _script_signals(script: Path) -> dict[str, Any]:
     """AST 证据：脚本是否读入、是否发生运算/建模、是否声明产物输出。"""
     try:
@@ -653,6 +796,7 @@ def _script_signals(script: Path) -> dict[str, Any]:
         return {"parsed": False, "error": str(error)}
     imports: set[str] = set()
     calls: list[ast.Call] = []
+    absolute_paths: list[str] = []
     has_arithmetic = False
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -666,6 +810,9 @@ def _script_signals(script: Path) -> dict[str, Any]:
             has_arithmetic = True
         elif isinstance(node, ast.Call):
             calls.append(node)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if _ABS_PATH_RE.match(node.value.strip()) and not node.value.strip().startswith(("http://", "https://")):
+                absolute_paths.append(node.value.strip()[:80])
     call_names = {_call_name(call.func) for call in calls}
     has_input = False
     for call in calls:
@@ -676,8 +823,9 @@ def _script_signals(script: Path) -> dict[str, Any]:
             has_input = True
     has_model = bool(imports & _MODEL_IMPORTS) or bool(call_names & _MODEL_CALLS)
     has_output = any(name in _OUTPUT_CALLS or name.split(".")[-1] in _OUTPUT_CALLS for name in call_names)
-    # 纯字面量写文件：没有运算、没有输入、没有模型库/模型调用；M1/N1/N2/N4/N7/N8 都命中。
-    substantive = has_arithmetic or has_input or has_model
+    # P1-08：读入 + 运算 + 输出三件事必须同时成立，任一缺失都不算真实计算脚本。
+    substantive = has_arithmetic and has_input and (has_model or has_output)
+    hardcoded_output = _literal_write_call(calls)
     return {
         "parsed": True,
         "imports": sorted(imports),
@@ -686,6 +834,8 @@ def _script_signals(script: Path) -> dict[str, Any]:
         "has_input": has_input,
         "has_model": has_model,
         "has_output": has_output,
+        "absolute_paths": sorted(set(absolute_paths)),
+        "hardcoded_output": hardcoded_output,
         "substantive": substantive,
     }
 
@@ -923,38 +1073,51 @@ def _run_shadow_scripts(workspace: Path, scripts: list[Path], timeout: int) -> t
             rel for rel in before
             if any(part in artifact_prefixes for part in Path(rel).parts)
             and Path(rel).suffix.lower() in artifact_suffixes
+            and Path(rel).name != "冻结数字.json"
         ]
         run_issues: list[str] = []
         run_skips: list[str] = []
         env = _shadow_env()
-        for script in scripts:
-            rel = script.relative_to(workspace)
-            shadow_script = shadow / rel
-            if not shadow_script.is_file():
-                run_issues.append(f"{rel.as_posix()} 复制失败")
-                continue
-            try:
-                result = subprocess.run(
-                    [sys.executable, str(shadow_script)],
-                    cwd=str(shadow),
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
-                )
-            except subprocess.TimeoutExpired:
-                run_issues.append(f"{rel.as_posix()} 运行超时（>{timeout}s）")
-                continue
-            except OSError as error:
-                run_issues.append(f"{rel.as_posix()} 无法执行: {error}")
-                continue
-            if result.returncode != 0:
-                tail = (result.stderr or result.stdout or "").strip().splitlines()[-1:] or [""]
-                missing = _optional_dependency_error(result.stderr or result.stdout or "")
-                if missing:
-                    run_skips.append(f"{rel.as_posix()} 缺可选依赖 {missing}，未执行")
-                else:
-                    run_issues.append(f"{rel.as_posix()} 退出码 {result.returncode}: {tail[0][:120]}")
+        hidden = workspace.with_name(workspace.name + ".shadow_hidden")
+        renamed = False
+        try:
+            if not hidden.exists():
+                workspace.rename(hidden)
+                renamed = True
+        except OSError:
+            pass
+        try:
+            for script in scripts:
+                rel = script.relative_to(workspace)
+                shadow_script = shadow / rel
+                if not shadow_script.is_file():
+                    run_issues.append(f"{rel.as_posix()} 复制失败")
+                    continue
+                try:
+                    result = subprocess.run(
+                        [sys.executable, str(shadow_script)],
+                        cwd=str(shadow),
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,
+                    )
+                except subprocess.TimeoutExpired:
+                    run_issues.append(f"{rel.as_posix()} 运行超时（>{timeout}s）")
+                    continue
+                except OSError as error:
+                    run_issues.append(f"{rel.as_posix()} 无法执行: {error}")
+                    continue
+                if result.returncode != 0:
+                    tail = (result.stderr or result.stdout or "").strip().splitlines()[-1:] or [""]
+                    missing = _optional_dependency_error(result.stderr or result.stdout or "")
+                    if missing:
+                        run_skips.append(f"{rel.as_posix()} 缺可选依赖 {missing}，未执行")
+                    else:
+                        run_issues.append(f"{rel.as_posix()} 退出码 {result.returncode}: {tail[0][:120]}")
+        finally:
+            if renamed:
+                hidden.rename(workspace)
         after = _snapshot_files(shadow)
         changed = {name for name, stamp in after.items() if before.get(name) != stamp}
         for rel in original_artifacts:
@@ -972,7 +1135,32 @@ def _run_shadow_scripts(workspace: Path, scripts: list[Path], timeout: int) -> t
         shutil.rmtree(temp_root, ignore_errors=True)
 
 
-def check_code(problem_dir: Path, thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+_QUESTION_RE = re.compile(r"(?:问题|Q)\s*([1-9])(?![0-9])", re.I)
+
+
+def expected_questions(workspace: Path) -> tuple[list[int], str]:
+    """从框架设计.md 的 N 问递进表解析题号；2026C 无框架时至少要求 4 问。"""
+    framework = workspace / "求解" / "模型推导" / "框架设计.md"
+    numbers: list[int] = []
+    if framework.is_file():
+        text = read_text(framework)
+        numbers = [int(value) for value in _QUESTION_RE.findall(text)]
+    if numbers:
+        highest = max(numbers)
+        return list(range(1, highest + 1)), f"框架设计.md 解析到 {highest} 问"
+    existing = [int(path.name[2:]) for path in (workspace / "求解").glob("问题*") if path.is_dir() and path.name[2:].isdigit()]
+    if re.search(r"2026\s*[-_]?C", f"{workspace.name} {workspace}", re.I):
+        return [1, 2, 3, 4], "2026C 无框架设计时按 4 问兜底"
+    if existing:
+        return list(range(1, max(existing) + 1)), "无框架设计，按现有问题目录"
+    return [], "无框架设计且无法判定 N"
+
+
+def check_code(
+    problem_dir: Path,
+    thresholds: dict[str, Any] | None = None,
+    allow_missing_scripts: bool = False,
+) -> dict[str, Any]:
     """每个问题脚本语法正确、实际可运行、能复现结果/图片，且不是纯字面量写文件。"""
     solve_dir = problem_dir / "求解"
     if not solve_dir.is_dir():
@@ -982,16 +1170,36 @@ def check_code(problem_dir: Path, thresholds: dict[str, Any] | None = None) -> d
         if "__pycache__" not in path.parts and ".cache" not in path.parts
     )
     if not scripts:
+        if allow_missing_scripts:
+            return {"id": "code", "status": "N/A", "detail": "求解/ 下无 .py；论文门不替代码门负责"}
         return {"id": "code", "status": "FAIL", "detail": "未找到 .py 求解脚本"}
     syntax_issues = _syntax_check(scripts)
-    question_dirs = sorted(solve_dir.glob("问题*/"))
-    empty_dirs = [
-        question_dir.name
-        for question_dir in question_dirs
-        if not _dir_has_files(question_dir / "结果") or not _dir_has_files(question_dir / "图片")
-    ]
+    required, question_source = expected_questions(problem_dir)
+    structure_issues: list[str] = []
+    empty_dirs: list[str] = []
+    for number in required:
+        question_dir = solve_dir / f"问题{number}"
+        if not question_dir.is_dir():
+            structure_issues.append(f"缺 求解/问题{number}/")
+            continue
+        if not any(question_dir.glob("*.py")):
+            structure_issues.append(f"求解/问题{number}/ 无 .py")
+        if not _dir_has_files(question_dir / "结果"):
+            empty_dirs.append(f"问题{number}(结果)")
+        if not _dir_has_files(question_dir / "图片"):
+            empty_dirs.append(f"问题{number}(图片)")
+    if not required:
+        empty_dirs.extend(
+            sorted(
+                question_dir.name
+                for question_dir in solve_dir.glob("问题*/")
+                if not _dir_has_files(question_dir / "结果") or not _dir_has_files(question_dir / "图片")
+            )
+        )
 
     evidence_issues: list[str] = []
+    if structure_issues:
+        evidence_issues.extend(["题号结构: " + item for item in structure_issues])
     for script in scripts:
         signals = _script_signals(script)
         if not signals.get("parsed"):
@@ -1000,7 +1208,15 @@ def check_code(problem_dir: Path, thresholds: dict[str, Any] | None = None) -> d
             evidence_issues.append(f"{script.relative_to(problem_dir).as_posix()} 未声明结果/图片输出")
         if not signals.get("substantive"):
             evidence_issues.append(
-                f"{script.relative_to(problem_dir).as_posix()} 无输入读取/运算/建模信号（疑似硬编码）"
+                f"{script.relative_to(problem_dir).as_posix()} 未同时具备读入/运算/输出（疑似硬编码）"
+            )
+        if signals.get("hardcoded_output"):
+            evidence_issues.append(
+                f"{script.relative_to(problem_dir).as_posix()} write_csv/write_json 写入全字面量（硬编码）"
+            )
+        if signals.get("absolute_paths"):
+            evidence_issues.append(
+                f"{script.relative_to(problem_dir).as_posix()} 含绝对路径常量: {', '.join(signals['absolute_paths'][:2])}"
             )
 
     run_issues: list[str] = []
@@ -1012,9 +1228,10 @@ def check_code(problem_dir: Path, thresholds: dict[str, Any] | None = None) -> d
         run_skips = []
 
     detail = _code_detail(syntax_issues, empty_dirs, evidence_issues, run_issues, run_skips)
+    detail += f"；每问要求={required or '未判定'}（{question_source}）"
     hard_fail = any([syntax_issues, empty_dirs, evidence_issues, run_issues])
     status = "FAIL" if hard_fail else ("SKIP" if run_skips else "PASS")
-    return {"id": "code", "status": status, "detail": detail}
+    return {"id": "code", "status": status, "detail": detail, "required_questions": required, "question_source": question_source}
 
 
 def _syntax_check(scripts: list[Path]) -> list[str]:
@@ -1129,9 +1346,40 @@ def _content_numbers(text: str) -> int:
     return len(re.findall(r"\d", _TEX_COMMAND_RE.sub("", strip_tex_code_blocks(text))))
 
 
+_RESULT_NUMBER_RE = re.compile(
+    r"\d+\.\d+|\d+\s*(?:\\%|[%％])|\d+\s*(?:个|只|米|次|段|类|行|列|折|dB|秒|分钟)"
+)
+
+
+def _result_numbers(text: str) -> int:
+    """B1 只认结果数字：小数、百分号、带单位；年份/章节/公式号不算。"""
+    cleaned = _TEX_COMMAND_RE.sub("", strip_tex_code_blocks(text))
+    return len(_RESULT_NUMBER_RE.findall(cleaned))
+
+
+def _label_counts(labels: Counter[str]) -> dict[str, int]:
+    counts = {"tab": 0, "fig": 0, "sec": 0, "app": 0}
+    for label in labels:
+        for prefix in counts:
+            if label.lower().startswith(prefix + ":"):
+                counts[prefix] += 1
+    return counts
+
+
+def _summary_section_body(texts: dict[Path, str], summary_keys: set[str]) -> str:
+    for text in texts.values():
+        matches = list(re.finditer(r"\\(?:sub)*section\*?\s*\{([^{}]*)\}", text))
+        for index, match in enumerate(matches):
+            heading = _heading_key(match.group(1))
+            if any(_heading_key(key) in heading for key in summary_keys):
+                end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+                return text[match.end():end]
+    return ""
+
+
 def _heading_key(text: str) -> str:
     """把标题节点归一化：去 LaTeX 命令、空白与大小写，只用于精确标题匹配。"""
-    text = re.sub(r"\\[a-zA-Z@]+\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?", "", text)
+    text = re.sub(r"\\[a-zA-Z@]+\*?(?:\[[^]]*\])?(?:\{[^{}]*\})?", "", text)
     return re.sub(r"\s+", "", text).lower()
 
 
@@ -1170,12 +1418,18 @@ def check_format(paper_dir: Path) -> dict[str, Any]:
     )
     if not found_summary_heading:
         issues.append("缺核心公式汇总节 (B9；中文「核心公式汇总」或英文 Core Formula Summary/Key Formulas 标题节点)")
+    else:
+        summary_body = _summary_section_body(texts, summary_keys)
+        formula_count = len(re.findall(r"\\begin\{(?:equation|align|gather|eqnarray|multline)\*?\}", summary_body))
+        ref_count = len(_REF_RE.findall(summary_body))
+        if formula_count < 1 and ref_count < 3:
+            issues.append("核心公式汇总节既无公式环境也无 ≥3 个 \\ref (B9 空节)")
 
     abstract = _abstract_body(texts.get(main, ""), texts, main)
     if abstract is None:
         issues.append("未找到摘要（abstract/summary 环境或 摘要/Abstract/Summary 标题）(B1)")
-    elif _content_numbers(abstract) == 0:
-        issues.append("摘要无数值 (B1)")
+    elif _result_numbers(abstract) == 0:
+        issues.append("摘要无结果数字（小数/百分号/带单位；年份与章节号不算）(B1)")
 
     labels: Counter[str] = Counter()
     references: list[str] = []
@@ -1189,6 +1443,25 @@ def check_format(paper_dir: Path) -> dict[str, Any]:
     dangling = sorted({name for name in references if name not in labels})
     if dangling:
         issues.append("悬空引用（无对应 \\label）: " + ", ".join(dangling[:8]))
+    label_counts = _label_counts(labels)
+    textual_refs = []
+    for text in texts.values():
+        for match in re.finditer(r"(?:表|图)\s*(\d+)", text):
+            textual_refs.append((match.group(0), match.group(1), "tab" if "表" in match.group(0) else "fig"))
+        for match in re.finditer(r"(?:§|第\s*)(\d+)(?:\s*节)?", text):
+            textual_refs.append((match.group(0), match.group(1), "sec"))
+        for match in re.finditer(r"附录\s*([A-Z])", text, re.I):
+            textual_refs.append((match.group(0), match.group(1), "app"))
+    missing_refs = []
+    for raw, number, kind in textual_refs:
+        if kind == "app":
+            exists = any(label.lower().startswith("app:") and number.lower() in label.lower() for label in labels)
+        else:
+            exists = label_counts.get(kind, 0) >= int(number)
+        if not exists:
+            missing_refs.append(raw)
+    if missing_refs:
+        issues.append("正文引用了不存在的表/图/节/附录: " + ", ".join(sorted(set(missing_refs))[:8]))
 
     status = "PASS" if not issues else "FAIL"
     return {"id": "format", "status": status, "detail": "; ".join(issues) or "格式合规"}
@@ -1538,6 +1811,9 @@ def check_numbers(
     if not frozen_files:
         return {"id": "numbers", "status": "N/A", "detail": "无 numbers.json 或 冻结数字.json"}
 
+    from review_loop.number_trace import load_registry
+    registry = load_registry(problem_dir)
+    source_issues = list(registry.source_issues)
     frozen: list[float] = []
     for frozen_file in frozen_files:
         try:
@@ -1569,13 +1845,17 @@ def check_numbers(
                 }
             )
     maximum = int(get_threshold(thresholds, "numbers", "maxMismatch", 0))
-    if len(missing) > maximum:
+    if source_issues:
+        status = "FAIL"
+    elif len(missing) > maximum:
         status = "FAIL"
     elif precision:
         status = "SUSPECT"
     else:
         status = "PASS"
     detail = f"注册值 {len(unique_values)} 个,论文缺失 {len(missing)} 个(上限 {maximum})"
+    if source_issues:
+        detail += "；来源回源失败: " + "; ".join(source_issues[:4])
     if missing:
         detail += ";缺: " + ", ".join(f"{value:g}" for value in missing[:5])
         if len(missing) > 5:
@@ -1589,6 +1869,7 @@ def check_numbers(
         "status": status,
         "detail": detail,
         "precision_warnings": precision,
+        "source_issues": source_issues,
     }
 
 
@@ -1598,6 +1879,7 @@ def summarize_checks(
     allow_missing: Any = (),
     soft_reason: str = "",
     allow_code_missing: bool = False,
+    allow_no_paper: bool = False,
 ) -> dict[str, Any]:
     """汇总检查结果。
 
@@ -1621,7 +1903,11 @@ def summarize_checks(
             + ", ".join(sorted(permitted_missing))
             + "）"
         )
+    if "paper" in requested_missing and not allow_no_paper:
+        raise ValueError("--allow-missing paper 必须同时显式加 --allow-no-paper（并在输出标 degraded=true）")
     allowed_missing = set(_DEFAULT_ALLOWED_MISSING) | requested_missing
+    if allow_no_paper:
+        allowed_missing.add("paper_present")
     result_checks: list[dict[str, Any]] = []
     failed: list[str] = []
     skipped: list[str] = []
@@ -1632,6 +1918,7 @@ def summarize_checks(
     blocking: list[str] = []
     downgraded: list[str] = []
     executed_pass = False
+    paper_side_pass = 0
 
     for item in checks:
         check = dict(item)
@@ -1661,11 +1948,18 @@ def summarize_checks(
             warns.append(check_id)
         elif status == "PASS" and is_blocking:
             executed_pass = True
+            if check_id in _PAPER_SIDE_CHECKS:
+                paper_side_pass += 1
         result_checks.append(check)
 
     return {
         "checks": result_checks,
-        "all_pass": not failed and executed_pass and not unverified and not missing and not downgraded and not suspects,
+        "all_pass": not failed and executed_pass and not unverified and not missing and not downgraded
+        and not suspects and paper_side_pass >= _PAPER_MIN_PASS,
+        "paper_side_pass": paper_side_pass,
+        "paper_side_min": _PAPER_MIN_PASS,
+        "paper_side_insufficient": paper_side_pass < _PAPER_MIN_PASS,
+        "degraded": bool(allow_no_paper and "paper_present" in allowed_missing),
         "failed": failed,
         "skipped": skipped,
         "skipped_count": len(skipped),
@@ -1688,6 +1982,8 @@ def _is_2026c(problem: str, workspace: Path) -> bool:
     """
     if re.search(r"2026\s*[-_]?c\b", f"{problem} {workspace.name}", re.I):
         return True
+    if re.search(r"202[0-9]\s*[-_]?[A-Za-z]\b", problem) and not re.search(r"2026\s*[-_]?c\b", problem, re.I):
+        return False
     for relative in ("审稿/2026C_交付清单.md", "求解/2026C_交付清单.md", "2026C_交付清单.md"):
         if (workspace / relative).is_file():
             return True
@@ -1722,6 +2018,7 @@ def verify_all(
     thresholds_path: Path | str | None = None,
     submission_date: str | None = None,
     allow_code_missing: bool = False,
+    allow_no_paper: bool = False,
 ) -> dict[str, Any]:
     """汇总确定性检查为机器可读结果。"""
     workspace = resolve_workspace(root, problem)
@@ -1729,9 +2026,17 @@ def verify_all(
     solve_dir = workspace / "求解"
     resolved_scripts = Path(scripts_dir).resolve() if scripts_dir else default_scripts_dir()
     resolved_thresholds = thresholds if isinstance(thresholds, dict) else load_thresholds(thresholds_path)
+    paper_tex = paper_dir / "论文.tex"
+    if paper_tex.is_file():
+        paper_check = {"id": "paper_present", "status": "PASS", "detail": "论文/论文.tex 存在"}
+    elif allow_no_paper:
+        paper_check = {"id": "paper_present", "status": "N/A", "detail": "无 论文.tex；显式 --allow-no-paper，degraded=true"}
+    else:
+        paper_check = {"id": "paper_present", "status": "FAIL", "detail": "论文/论文.tex 缺失，all_pass 必须 False"}
     checks = [
+        paper_check,
         check_compile(paper_dir, resolved_scripts, resolved_thresholds),
-        check_code(workspace, resolved_thresholds),
+        check_code(workspace, resolved_thresholds, allow_missing_scripts=allow_code_missing),
         check_format(paper_dir),
         check_placeholder(paper_dir),
         check_figures(resolved_scripts, solve_dir, resolved_thresholds, paper_dir),
@@ -1745,7 +2050,8 @@ def verify_all(
     if _is_2026c(problem, workspace):
         checks.append(check_2026c(workspace))
     report = summarize_checks(
-        checks, soft, allow_missing, soft_reason, allow_code_missing=allow_code_missing
+        checks, soft, allow_missing, soft_reason,
+        allow_code_missing=allow_code_missing, allow_no_paper=allow_no_paper,
     )
     report.update(
         {
@@ -1764,7 +2070,8 @@ def _parse_check_list(values: list[str] | None, flag: str, permitted: frozenset[
         for part in re.split(r"[,\s]+", str(value).strip()):
             if part:
                 result.append(part)
-    unknown = [item for item in result if item not in _CHECK_IDS]
+    known = set(_CHECK_IDS) | ({"paper"} if flag == "--allow-missing" else set())
+    unknown = [item for item in result if item not in known]
     if unknown:
         raise ValueError(f"{flag} 含未知检查项: {', '.join(unknown)}（可用: {', '.join(_CHECK_IDS)}）")
     if permitted is not None:
@@ -1828,6 +2135,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="论文提交日期 YYYY-MM-DD（G3 访问日期上限；默认读 thresholds/env）",
     )
+    parser.add_argument(
+        "--allow-no-paper",
+        action="store_true",
+        help="显式允许无 论文/论文.tex（必须与 --allow-missing paper 同用；报告标 degraded=true，all_pass 仍不成立）",
+    )
     parser.add_argument("--json", action="store_true", help="输出 JSON(默认行为,保留此开关兼容调用方)")
     return parser
 
@@ -1867,6 +2179,7 @@ def main() -> None:
             scripts_dir=args.scripts_dir,
             thresholds_path=args.thresholds,
             submission_date=args.submission_date,
+            allow_no_paper=args.allow_no_paper,
         )
     except ValueError as error:
         print_json({"error": str(error), "all_pass": False})

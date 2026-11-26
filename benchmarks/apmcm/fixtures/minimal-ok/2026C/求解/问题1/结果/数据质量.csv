@@ -1,5 +1,2 @@
-﻿metric,value,detail
-records,120,总记录数
-classes,3,类别数
-missing_rate,0.02,缺失比例
-duplicate_id,0,重复主键数
+﻿file_count,records,classes,missing_rate,duplicate_ids
+1,120,3,0.0,0

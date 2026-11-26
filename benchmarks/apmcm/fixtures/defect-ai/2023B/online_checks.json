@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.3.2",
+  "checks": [
+    {
+      "id": "2023b-greenhouse-model",
+      "provider": "crossref",
+      "query": "greenhouse climate optimization",
+      "rows": 3,
+      "minYear": 2015,
+      "claim": "温室气候模型优化仍是可检索的研究主题",
+      "expectTitleAll": [
+        "greenhouse",
+        "optimization"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.3.2",
+  "checks": [
+    {
+      "id": "2026c-penguin-context",
+      "provider": "crossref",
+      "query": "African penguin conservation status",
+      "rows": 3,
+      "minYear": 2010,
+      "claim": "非洲企鹅保护现状仍是可检索的当前议题",
+      "expectTitleAll": [
+        "penguin",
+        "conservation"
+      ]
+    }
+  ]
+}

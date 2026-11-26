@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -14,36 +16,59 @@ sys.path.insert(0, str(support.SCRIPTS_DIR))
 from review_loop import gates  # noqa: E402
 
 SCRIPT = support.SCRIPTS_DIR / "review_loop" / "gates.py"
-FRAMEWORK_TEXT = "# 框架设计\n\n核心思想：……\n核心量：$x_t$\n递进：问题一→二→三\n命题树：……\n"
+FRAMEWORK_TEXT = """# 框架设计
+
+## 核心思想
+
+把分类、传播、响应与通讯四个环节串成一条可复算链条，每一环的输出作为下一环的输入，并用独立复算核对。
+
+## 核心量
+
+$E$（单位：1），表示通讯有效性指数。
+
+## N 问递进表
+
+| 问题 | 输入 | 模型 | 输出 |
+| --- | --- | --- | --- |
+| 问题1 | 输入：叫声特征 | 模型：随机森林 | 输出：个体标签 |
+| 问题2 | 输入：距离与相似度 | 模型：指数衰减 | 输出：保真度 |
+| 问题3 | 输入：配对 trial | 模型：McNemar | 输出：响应差异 |
+| 问题4 | 输入：个体数与半径 | 模型：有效性指数 | 输出：通讯指数 |
+
+## 命题树
+- 一级：数据可复算
+  - 二级：分类与传播
+  - 二级：响应与通讯
+"""
 
 
 def _filler(count: int = 12) -> str:
-    """中性正文：句首各不相同、段落长短不一、不含 AI 高频词（check_ai_taste 指数为 0）。
-
-    check_ai_taste 只对中文正文 ≥200 字的论文做判定（否则 SKIP → paper 门"未能验证"），
-    所以"论文侧齐即过"的夹具必须长到可评估，且本身不能带 AI 味。
-    """
-    sizes = [1, 3, 2, 4]
-    paragraphs: list[str] = []
-    index, slot = 1, 0
-    while index <= count:
-        size = sizes[slot % len(sizes)]
-        end = min(index + size, count + 1)
-        paragraphs.append(
-            "".join(
-                f"第{step}步把上一步的输出当作输入，核对单位后代入公式，结果写回结果文件并保留四位小数。"
-                for step in range(index, end)
-            )
-        )
-        index, slot = end, slot + 1
-    return "\n".join(paragraphs)
-
+    """中性正文：句式和内容各不相同，不含 AI 高频模板词。"""
+    sentences = [
+        "企鹅在繁殖季会发出多种叫声，研究人员据此估计个体数量。",
+        "现场录像记录了回放前后各十分钟的行为，观察者逐帧标注抬头、理羽与移动。",
+        "叫声先经过带通滤波，再提取梅尔频谱与倒谱系数。",
+        "训练集与验证集按个体编号划分，同一只企鹅不会同时出现在两边。",
+        "回放距离分为四档，每档重复多次，以降低偶然波动。",
+        "传播衰减用指数函数拟合，残差在可接受范围内。",
+        "行为响应以配对 trial 为单位，列联表由原始记录汇总。",
+        "显著性检验采用精确方法，避免小样本近似偏差。",
+        "评价指标由样本量与误差共同决定。",
+        "半径缩小或噪声升高时，指数排序仍然稳定。",
+        "所有中间表保留列名与单位，便于独立复核。",
+        "代码、数据与结果文件一并归档，读者可按说明复现。",
+    ]
+    return "\n".join(sentences[index % len(sentences)] for index in range(count))
 
 PAPER_BODY = (
     "\\documentclass{article}\n"
+    "\\usepackage{ctex}\n"
+    "\\title{规划模型与数值复算}\n"
     "\\begin{document}\n"
+    "\\maketitle\n"
     "\\begin{abstract}\n针对问题一建立规划模型，最优目标值 0.8051，误差 3.2\\%。\n\\end{abstract}\n"
     "\\section{核心公式汇总与建模思路回顾}\n"
+    "\\begin{equation}x=0.8051\\label{eq:a}\\end{equation}\n"
     "最优目标值 0.8051\\cite{ref-a}，误差 3.2\\%\\cite{ref-b}。\n"
     + _filler()
     + "\n\\begin{thebibliography}{9}\n\\bibitem{ref-a}\n\\bibitem{ref-b}\n\\end{thebibliography}\n"
@@ -51,16 +76,35 @@ PAPER_BODY = (
 )
 
 
-def _report(rate_line: str, extra: str = "") -> str:
+def _report(rate_line: str, extra: str = "", arbitration: bool = True) -> str:
     filler = "独立验算员用不同方法复算了关键数值，逐项与求解输出比对。" * 4
-    return f"# 验算报告\n\n{rate_line}\n\n{filler}\n{extra}\n"
+    conclusion = "\n\n仲裁结论：采信 A-01；依据表 6 与独立复算 §5.2；证据为逐项复算值一致。"
+    return f"# 验算报告\n\n{rate_line}\n\n{filler}\n{extra}\n" + (conclusion if arbitration else "")
 
 
 def _write_paper_sources(workspace: Path) -> None:
-    """paper 门夹具的知识来源登记：本文没有公式，登记一条通用说明即可 PASS。"""
+    """paper 门夹具的知识来源登记与数字来源：本文没有公式，登记一条通用说明即可 PASS。"""
+    source = workspace / "求解" / "问题1" / "结果" / "指标.csv"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("指标,值\n目标值,0.8051\n误差,3.2\nobjective,0.8051\nerror_pct,3.2\n", encoding="utf-8")
+    candidates = [workspace / "冻结数字.json", *sorted((workspace / "求解").rglob("结果/冻结数字.json"))]
+    for frozen in candidates:
+        if not frozen.is_file():
+            continue
+        try:
+            payload = json.loads(frozen.read_text(encoding="utf-8"))
+        except ValueError:
+            payload = {}
+        if isinstance(payload, dict):
+            for key, value in list(payload.items()):
+                if isinstance(value, dict):
+                    value.setdefault("来源", "求解/问题1/结果/指标.csv")
+                else:
+                    payload[key] = {"值": value, "来源": "求解/问题1/结果/指标.csv", "sourceKey": "值"}
+            frozen.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     derivation = workspace / "审稿" / "知识来源自推导.md"
     derivation.parent.mkdir(parents=True, exist_ok=True)
-    derivation.write_text("# 说明\n\n本文只做定性讨论，未采用外部模型。\n", encoding="utf-8", newline="\n")
+    derivation.write_text("# 说明\n\n本文只做定性讨论，未采用外部模型，模型与公式均为自推导。\n", encoding="utf-8", newline="\n")
     registry = workspace / "results" / "sources.json"
     registry.parent.mkdir(parents=True, exist_ok=True)
     registry.write_text(
@@ -71,9 +115,10 @@ def _write_paper_sources(workspace: Path) -> None:
                     {
                         "key": "paper-only",
                         "type": "reference",
-                        "statement": "本文不含关键模型或公式",
+                        "statement": "本文只做定性讨论，未采用外部模型",
                         "sourceStatus": "generic-self-derived",
                         "derivationRef": "审稿/知识来源自推导.md",
+                        "paperRefs": ["eq:a"],
                     }
                 ],
             },
@@ -83,6 +128,19 @@ def _write_paper_sources(workspace: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
+
+def _compile_pdf(paper: Path) -> None:
+    xelatex = shutil.which("xelatex")
+    if not xelatex:
+        raise unittest.SkipTest("本机无 xelatex，无法生成真实 PDF")
+    for _ in range(2):
+        subprocess.run(
+            [xelatex, "-interaction=nonstopmode", "-halt-on-error", "论文.tex"],
+            cwd=paper,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
 
 
 class FrameworkGateTests(unittest.TestCase):
@@ -187,10 +245,10 @@ class VerifierGateTests(unittest.TestCase):
         self.assertEqual(result["checks"][1]["verdict"], "FAIL")
 
     def test_suspect_band_requires_arbitration(self) -> None:
-        no_arbitration = self._run(_report("分歧率：15%"))
+        no_arbitration = self._run(_report("分歧率：15%", arbitration=False))
         self.assertFalse(no_arbitration["passed"])
         self.assertIn("verifier_arbitration", no_arbitration["failed"])
-        arbitrated = self._run(_report("分歧率：15%", extra="## 仲裁\n经第三方复算，差异来自舍入，采信原结果。"))
+        arbitrated = self._run(_report("分歧率：15%"))
         self.assertTrue(arbitrated["passed"], arbitrated)
 
     def test_boundaries_follow_threshold_note(self) -> None:
@@ -231,8 +289,9 @@ class PaperGateTests(unittest.TestCase):
             paper = workspace / "论文"
             paper.mkdir(parents=True)
             (paper / "论文.tex").write_text(PAPER_BODY, encoding="utf-8")
-            (paper / "论文.pdf").write_bytes(b"%PDF-1.4 fake")
-            (workspace / "冻结数字.json").write_text(
+            _compile_pdf(paper)
+            (workspace / "求解" / "问题1" / "结果").mkdir(parents=True)
+            (workspace / "求解" / "问题1" / "结果" / "冻结数字.json").write_text(
                 json.dumps({"目标值": 0.8051, "误差%": 3.2}, ensure_ascii=False),
                 encoding="utf-8",
             )
@@ -248,16 +307,17 @@ class PaperGateTests(unittest.TestCase):
         paper = workspace / "论文"
         paper.mkdir(parents=True)
         (paper / "论文.tex").write_text(
-            "\\documentclass{article}\n\\begin{document}\n"
+            "\\documentclass{article}\n\\usepackage{ctex}\n\\begin{document}\n"
             "\\begin{abstract}We obtain an objective of 0.8051 with an error of 3.2\\%.\\end{abstract}\n"
-            "\\section{核心公式汇总}\nThe objective is 0.8051\\cite{ref-a} and the error is 3.2\\%.\n"
+            "\\section{核心公式汇总}\n\\begin{equation}x=0.8051\\end{equation}。The objective is 0.8051\\cite{ref-a} and the error is 3.2\\%.\n"
             + "All computations were repeated on a second machine and the tables were regenerated.\n" * 8
             + "\\begin{thebibliography}{9}\n\\bibitem{ref-a}\n\\end{thebibliography}\n"
             + "\\end{document}\n",
             encoding="utf-8",
         )
-        (paper / "论文.pdf").write_bytes(b"%PDF-1.4 fake")
-        (workspace / "冻结数字.json").write_text(
+        _compile_pdf(paper)
+        (workspace / "求解" / "问题1" / "结果").mkdir(parents=True)
+        (workspace / "求解" / "问题1" / "结果" / "冻结数字.json").write_text(
             json.dumps({"objective": 0.8051, "error_pct": 3.2}), encoding="utf-8"
         )
         _write_paper_sources(workspace)

@@ -40,7 +40,26 @@ class NumberTraceTests(unittest.TestCase):
         paper.mkdir(parents=True, exist_ok=True)
         (paper / "论文.tex").write_text(body, encoding="utf-8", newline="\n")
         if registry is not None:
-            _write_json(workspace / path, registry)
+            source = workspace / "求解" / "问题1" / "结果" / "指标.csv"
+            source.parent.mkdir(parents=True, exist_ok=True)
+            rows = [("指标", "值")]
+            entries: dict[str, object] = {}
+            for key, value in registry.items() if isinstance(registry, dict) else []:
+                raw = value.get("value", value.get("值")) if isinstance(value, dict) else value
+                if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                    rows.append((key, str(raw)))
+                    if isinstance(value, dict):
+                        value = dict(value)
+                        value.setdefault("值", raw)
+                    else:
+                        value = {"值": raw}
+                    value["来源"] = "求解/问题1/结果/指标.csv"
+                    value.setdefault("sourceKey", "值")
+                    entries[key] = value
+                else:
+                    entries[key] = value
+            source.write_text("\n".join(",".join(row) for row in rows) + "\n", encoding="utf-8")
+            _write_json(workspace / path, entries)
         return check_traceability(workspace, paper)
 
     def test_registry_value_traceable(self) -> None:
@@ -143,7 +162,7 @@ class NumberTraceTests(unittest.TestCase):
                 tmp,
                 _paper("目标值 0.8051。"),
                 {"目标值": {"value": 0.8051, "unit": "1"}},
-                path="results/numbers.json",
+                path="求解/问题1/结果/numbers.json",
             )
         self.assertEqual(result["status"], "PASS", result)
 

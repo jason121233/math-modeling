@@ -88,7 +88,12 @@ class SummarizeSemanticsTests(unittest.TestCase):
         """没有 TeX 环境时 compile 恒 N/A，不应把整份报告判成失败。"""
         report = verify_all.summarize_checks(
             [
+                {"id": "paper_present", "status": "PASS", "detail": "论文/论文.tex 存在"},
                 {"id": "compile", "status": "N/A", "detail": "无 论文.log(未编译)"},
+                {"id": "format", "status": "PASS", "detail": "ok"},
+                {"id": "placeholder", "status": "PASS", "detail": "ok"},
+                {"id": "ai_taste", "status": "PASS", "detail": "ok"},
+                {"id": "numbers", "status": "PASS", "detail": "ok"},
                 {"id": "code", "status": "PASS", "detail": "ok"},
             ]
         )
@@ -108,14 +113,19 @@ class SummarizeSemanticsTests(unittest.TestCase):
         """显式豁免后，该 N/A 不再阻断。"""
         report = verify_all.summarize_checks(
             [
-                {"id": "format", "status": "N/A", "detail": "无 论文.tex"},
+                {"id": "paper_present", "status": "PASS", "detail": "论文/论文.tex 存在"},
+                {"id": "compile", "status": "N/A", "detail": "无 论文.log(未编译)"},
+                {"id": "format", "status": "PASS", "detail": "ok"},
+                {"id": "placeholder", "status": "PASS", "detail": "ok"},
+                {"id": "ai_taste", "status": "PASS", "detail": "ok"},
+                {"id": "numbers", "status": "PASS", "detail": "ok"},
                 {"id": "code", "status": "PASS", "detail": "ok"},
             ],
-            allow_missing=["format"],
+            allow_missing=["compile"],
         )
         self.assertTrue(report["all_pass"])
         self.assertEqual(report["missing"], [])
-        self.assertEqual(report["allow_missing"], ["compile", "format"])
+        self.assertEqual(report["allow_missing"], ["compile"])
 
     def test_missing_paper_blocks_even_if_rest_passes(self) -> None:
         """整个 论文/ 不存在（format/ai_taste/numbers 全 N/A）必须阻断。"""
@@ -278,7 +288,9 @@ class NumberPrecisionTests(unittest.TestCase):
             (paper / "论文.tex").write_text("目标值 0.93。\n", encoding="utf-8")
             frozen = root / "求解" / "问题1" / "结果" / "冻结数字.json"
             frozen.parent.mkdir(parents=True)
-            frozen.write_text('{"目标值": 0.934}\n', encoding="utf-8")
+            source = root / "求解" / "问题1" / "结果" / "指标.csv"
+            source.write_text("指标,值\n目标值,0.934\n", encoding="utf-8")
+            frozen.write_text('{"目标值": {"值": 0.934, "来源": "求解/问题1/结果/指标.csv", "sourceKey": "值"}}\n', encoding="utf-8")
             result = verify_all.check_numbers(root, paper)
         self.assertEqual(result["status"], "SUSPECT", result)
         self.assertEqual(len(result["precision_warnings"]), 1)
@@ -291,7 +303,9 @@ class NumberPrecisionTests(unittest.TestCase):
             (paper / "论文.tex").write_text("目标值 0.934。\n", encoding="utf-8")
             frozen = root / "求解" / "问题1" / "结果" / "冻结数字.json"
             frozen.parent.mkdir(parents=True)
-            frozen.write_text('{"目标值": 0.934}\n', encoding="utf-8")
+            source = root / "求解" / "问题1" / "结果" / "指标.csv"
+            source.write_text("指标,值\n目标值,0.934\n", encoding="utf-8")
+            frozen.write_text('{"目标值": {"值": 0.934, "来源": "求解/问题1/结果/指标.csv", "sourceKey": "值"}}\n', encoding="utf-8")
             result = verify_all.check_numbers(root, paper)
         self.assertEqual(result["status"], "PASS", result)
 
@@ -419,7 +433,7 @@ class FormatCheckTests(unittest.TestCase):
                 tmp,
                 "% 这里不写 \\newpage 也不写 \\tableofcontents\n"
                 "\\section{核心公式汇总}\n\\begin{abstract}误差 3.2\\%\\end{abstract}\n"
-                "\\label{eq:a} 见 \\cref{eq:a}。\n",
+                "\\begin{equation}x=1\\end{equation}。\\label{eq:a} 见 \\cref{eq:a}。\n",
             )
             result = verify_all.check_format(paper)
         self.assertEqual(result["status"], "PASS", result["detail"])
@@ -430,7 +444,7 @@ class FormatCheckTests(unittest.TestCase):
             paper = self._paper(
                 tmp,
                 "\\begin{abstract}Accuracy is 0.93 and F1 is 0.90.\\end{abstract}\n"
-                "\\section*{Core Formula Summary}\n$F(d)=0.93$。\n",
+                "\\section*{Core Formula Summary}\n\\begin{equation}F(d)=0.93\\end{equation}\n",
             )
             result = verify_all.check_format(paper)
         self.assertEqual(result["status"], "PASS", result["detail"])
@@ -465,7 +479,7 @@ class FormatCheckTests(unittest.TestCase):
             paper = self._paper(
                 tmp,
                 "\\section{核心公式汇总}\n\\begin{abstract}1.5\\end{abstract}\n"
-                "\\input{5.1.问题1建模}\n见 \\cref{eq:obj}。\n",
+                "\\begin{equation}x=1\\end{equation}。\\input{5.1.问题1建模}\n见 \\cref{eq:obj}。\n",
                 {"5.1.问题1建模.tex": "\\begin{equation}\\label{eq:obj}x=1\\end{equation}\n"},
             )
             result = verify_all.check_format(paper)

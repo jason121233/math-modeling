@@ -46,6 +46,12 @@ class AnalyzeTests(unittest.TestCase):
         self.assertEqual(counts["errors"], 0)
 
 
+CLEAN_LOG = """This is XeTeX, Version 3.141592653
+(./论文.tex
+Output written on 论文.pdf (1 page).
+"""
+
+
 class ExitCodeTests(unittest.TestCase):
     def _run(self, log_text: str, *args: str):
         with support.temp_dir() as tmp:
@@ -70,7 +76,7 @@ class ExitCodeTests(unittest.TestCase):
         self.assertIn("缺字", " ".join(payload["failure_reasons"]))
 
     def test_clean_log_passes(self) -> None:
-        self.assertEqual(self._run("ok\n", "--json").returncode, 0)
+        self.assertEqual(self._run(CLEAN_LOG, "--json").returncode, 0)
 
     def test_missing_file_is_input_error(self) -> None:
         result = support.run_script(
@@ -80,7 +86,7 @@ class ExitCodeTests(unittest.TestCase):
         self.assertIn("不存在", support.decode(result.stdout))
 
     def test_human_output_ascii_markers(self) -> None:
-        result = self._run("ok\n")
+        result = self._run(CLEAN_LOG)
         text = support.decode(result.stdout)
         self.assertIn("[PASS]", text)
         self.assertNotIn("\u2705", text)

@@ -1,3 +1,4 @@
-﻿model,aicc,loocv
-exponential,-12.4,0.018
-logistic,-8.1,0.026
+﻿model,accuracy
+RF,0.9083
+LogReg,0.8883
+SVM,0.8983

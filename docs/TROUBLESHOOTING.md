@@ -226,7 +226,7 @@ python -m unittest scripts.tests.test_skill_tree_contract   # 清单 ↔ 真实 
 | --- | --- | --- |
 | `席 a: 权重和 0.95 ≠ 1.00` | 权重没抄全 | 照 `$SKILL_ROOT/templates/审稿/评分卡.md` 逐项抄，权重和 = 1.00 |
 | `席 b: 缺少席位维度 …` / `含不属于该席的维度 …` | 每席恰好 5 维且维度集各不相同（A/B/C 不同） | 按模板里该席的 5 个 `id` 写，不增不删、不串席 |
-| `席 c: … 缺 evidence（盲评必须引原文）` | 某维 `evidence` 少于 4 字符 | 每维都引论文原文片段 |
+| `席 c: … 缺 evidence（盲评必须引原文）` | 某维 `evidence` 少于 20 字符，或没有节号/表号/图号/数字 | 每维都引论文原文片段 |
 | `维度 X 重复` / `不在九维之内` | 键名拼错或混用 `criteria`/`dimensions` | 用 `dimensions` + `id`（`criteria`/`name` 是兼容别名，不要两种混用） |
 | `存在阻断项（一票否决，不能用加权分抵消）` | `blockers` 非空 | `blockers: ["无"]` **也是非空**——没有阻断项就写 `[]`；改进建议写进 `evidence`/评语，不要塞进 `blockers` |
 | `weighted_total` 与机器计算值不一致 | 手算的加权总分与权重、分数对不上 | 直接省略 `weighted_total`，由机器计算 |

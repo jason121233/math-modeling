@@ -1,0 +1,6 @@
+This is XeTeX, Version 3.141592653 (TeX Live 2026)
+(./论文.tex
+! Undefined control sequence.
+l.20 \badcommand
+! LaTeX Error: File `missing.png' not found.
+! Emergency stop.

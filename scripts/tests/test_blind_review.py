@@ -30,11 +30,17 @@ _PAIR = re.compile(r"([a-z]+)\s+([01]\.\d+)")
 def _seat(seat: str, scores: dict[str, float] | None = None, base: float = 80.0) -> dict:
     """构造一份符合该席位 rubric 权重的评分卡；未指定的维度记 base 分。"""
     scores = scores or {}
+    base += {"A": 2.0, "B": -1.0, "C": -4.0}[seat]
+    evidence = {
+        "A": "逐段核对论文第3节表2，原文引号“误差 3.2%”与独立复算一致，读数 0.87",
+        "B": "对照第5节图3与附录表1，抽样重算得到 0.86，与正文描述相符",
+        "C": "复核第4节公式(2)与表4，差值为 0.01，结论在容差内成立",
+    }[seat]
     return {
         "seat": seat,
         "problem": "2023B",
         "dimensions": [
-            {"id": dim, "score": scores.get(dim, base), "weight": weight, "evidence": f"{dim} 见论文 §1"}
+            {"id": dim, "score": scores.get(dim, base), "weight": weight, "evidence": evidence}
             for dim, weight in blind_review.SEAT_WEIGHTS[seat].items()
         ],
         "blockers": [],
@@ -239,7 +245,7 @@ class ReviewTests(unittest.TestCase):
             _write_seats(workspace, {"A": inflated, "B": _seat("B"), "C": _seat("C")})
             report = blind_review.review(workspace)
             honest = _seat("A")
-            honest["weighted_total"] = 80.0
+            honest["weighted_total"] = 82.0
             _write_seats(workspace, {"A": honest, "B": _seat("B"), "C": _seat("C")})
             ok_report = blind_review.review(workspace)
         self.assertEqual(report["verdict"], "invalid")
@@ -273,16 +279,16 @@ class ReviewTests(unittest.TestCase):
             report = blind_review.review(workspace)
         self.assertIn("summary", report["recheck_dimensions"])
         self.assertNotIn("modeling", report["recheck_dimensions"])
-        self.assertEqual(report["dimension_scores"]["summary"], {"A": 95.0, "B": 60.0, "C": 80.0})
-        self.assertEqual(report["totals"]["B"], 77.0)  # 不取平均
+        self.assertEqual(report["dimension_scores"]["summary"], {"A": 95.0, "B": 60.0, "C": 76.0})
+        self.assertEqual(report["totals"]["B"], 76.15)  # 不取平均
 
-    def test_near_identical_is_hint_only(self) -> None:
+    def test_near_identical_is_invalid(self) -> None:
         with support.temp_dir() as tmp:
             workspace = Path(tmp)
-            _write_seats(workspace, _three_seats(A={"summary": 81}))
+            _write_seats(workspace, _three_seats(A={"summary": 81, "modeling": 81, "results": 81}, B={"summary": 80, "modeling": 80, "results": 80}, C={"summary": 80, "modeling": 80, "results": 80}))
             report = blind_review.review(workspace)
         self.assertIn("summary", report["near_identical"])
-        self.assertEqual(report["verdict"], "pass")
+        self.assertEqual(report["verdict"], "invalid")
 
     def test_require_award_turns_pass_into_fail(self) -> None:
         with support.temp_dir() as tmp:

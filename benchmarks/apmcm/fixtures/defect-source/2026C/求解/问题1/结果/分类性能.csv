@@ -1,0 +1,2 @@
+model,accuracy,balanced_accuracy,macro_f1
+RF,0.91,0.89,0.90

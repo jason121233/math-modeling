@@ -68,11 +68,23 @@ Phase 0 框架 → Phase 1 推导 → Phase 2 逐题编码 → Phase 2.5 独立�
 
 ### 2.2 Phase 4 定稿前自检 13 问
 
+> **机器门禁与人工复核的边界**：本清单只有 G1/G3/G6/G8/G10/G11/G13 由 `verify_all`/`gates` 实际判定；下表 G2/G4/G5/G7/G9/G12 是**人工复核项**，不在 100 分门禁分内，审稿人必须逐条签署，禁止把它们当成"已机器化"。
+>
+> | 人工复核项 | 为什么机器不能单独判 |
+> | --- | --- |
+> | G2 摘要无正文外数字/结论 | 需要语义判断摘要是否引入正文未支持的结论 |
+> | G4 方法声明与 spec/代码一致 | 需要读 spec 与实现意图，门禁只能查字段存在 |
+> | G5 robust/halves/dominates 阈值 | 需要按区间与业务口径解释形容词 |
+> | G7 “见 X”对象存在 | 表格/图号可查，但“承诺的情景/附表”需人判断是否同一对象 |
+> | G9 敏感性区间来源 | 需确认区间由参数扫描而非复用 MC |
+> | G12 PDF 上标显示 | 需目视编译后的 PDF 字形 |
+>
+
 1. 全文数字能否 100% 回溯到 `numbers.json`？（G1 / `traceability`）
-2. 摘要里有没有正文没有的数字或结论？（G2，暂人工）
+2. 摘要里有没有正文没有的数字或结论？（G2，人工复核）
 3. 有没有空引用、未被引文献、晚于提交日的访问日期？（G3 / `citations`）
-4. 每个 `estimated / nested / HAC / exact` 是否与 spec/代码一致？（G4，暂人工）
-5. 每个 `robust / halves / dominates` 是否过阈值？（G5，暂人工）
+4. 每个 `estimated / nested / HAC / exact` 是否与 spec/代码一致？（G4，人工复核）
+5. 每个 `robust / halves / dominates` 是否过阈值？（G5，人工复核）
 6. 同一参数是否在不同问里取了不同值/不同基线？（G6）
 7. 同一符号是否有多义？（G6）
 8. 每个“见 X”是否存在？（G7）
@@ -100,7 +112,7 @@ python "$SKILL_ROOT/scripts/check_numbers.py" 2026A --root .        # G1：全�
 python "$SKILL_ROOT/scripts/check_citations.py" 2026A --root . --submission-date 2025-09-30  # G3
 ```
 
-`<题号>` 只负责定位：`--root` 下有同名目录且含 `求解/` 或 `论文/` 就用它；否则只要 `--root` 本身是工作区就用它；两处都不是才报"工作区不存在"。`--json` 出机器可读报告；`--soft figures` 把 `figures` 的失败降级为 WARN、其 SKIP/N/A 也不再阻断；`--allow-missing compile` 显式豁免某一项（默认只豁免 `compile`，因为没有 TeX 时编译不出 PDF 是环境事实，论文侧由 `论文.pdf` 是否存在单独兜底）；`code` 是建模产物，不允许用 `--allow-missing` 豁免。
+`<题号>` 只负责定位：`--root` 下有同名目录且含 `求解/` 或 `论文/` 就用它；否则只要 `--root` 本身是工作区就用它；两处都不是才报"工作区不存在"。`--json` 出机器可读报告；`--soft figures` 把 `figures` 的失败降级为 WARN、其 SKIP/N/A 也不再阻断；`--allow-missing compile` / `--allow-missing figures` 可显式豁免对应项（没有 TeX、没有绘图依赖是环境事实）；`paper` 只能与 `--allow-no-paper` 同用，且该模式必须显式声明；`code` 是建模产物，不允许用 `--allow-missing` 豁免。
 
 > ⚠️ `ai_taste` **中英文都判定**：中文正文占主导（≥200 字，且按 1 字≈3 词折算后仍多于英文词数）走中文词表（套话/模板连接词/问题罗列/句式重复/段落均匀）；否则英文正文 ≥200 词走英文规则（AI 套话、句首连接词堆叠、句式重复、段落长度过于均匀）。两者都不足才 SKIP——"正文过短，无足够文本评估"（退出码 3，不算通过）。英文竞赛论文（如 APMCM）正常参与判定，**不需要**默认 `--soft`；混合文档（英文论文夹中文图注/附录）按主导语言选规则，判不准时用 `--language zh|en` 强制（强制仍受最短正文约束）。只有正文确实太短无法评估时才显式 `--soft ai_taste` 并在交付摘要注明。正文没写够就补正文，不要用降级掩盖。
 
@@ -123,7 +135,7 @@ python "$SKILL_ROOT/scripts/review_loop/blind_review.py" . --require-award   # �
 
 校验并计分，给出 `verdict ∈ {incomplete, invalid, fail, pass, award}`：
 
-- **结构硬约束**（任一不满足 → `invalid`）：维度 id 必须是九维之一，且恰好是该席位的维度集（A/B/C 各 5 维，不得增删）；单维权重 = 席位基准（±0.005）、权重和 = 1.00（±0.01）；`score` 是 0–100 的有限数字；每维 `evidence` ≥ 4 字符；卡内自带 `weighted_total` 须与机器计算值一致（±0.05）。`criteria`/`name` 是 `dimensions`/`id` 的兼容别名。
+- **结构硬约束**（任一不满足 → `invalid`）：维度 id 必须是九维之一，且恰好是该席位的维度集（A/B/C 各 5 维，不得增删）；单维权重 = 席位基准（±0.005）、权重和 = 1.00（±0.01）；`score` 是 0–100 的有限数字；每维 `evidence` ≥ 20 字符，且必须含节号/表号/图号/数字或原文摘录；卡内自带 `weighted_total` 须与机器计算值一致（±0.05）。`criteria`/`name` 是 `dimensions`/`id` 的兼容别名。
 - **判定**：任一席 `blockers` 非空 → `fail`（一票否决）；任一席加权总分 <70 → `fail`；任一席总分 ≥85 且该席无单维 <70 → `award`；否则 `pass`。同维席间极差 >20 进 `recheck_dimensions`（带证据重评，不取平均）；极差 <5 进 `near_identical`（疑似三席未独立盲评，仅提示、不改判定）。
 - **退出码**：`0` 通过（含 award）/ `1` 不通过或评分卡非法 / `2` 输入错误 / `3` 席位不足，或 `--seats 1`、`--seats 2` 的降级评审（`degraded: true`）。
 
@@ -140,7 +152,7 @@ python "$SKILL_ROOT/scripts/review_loop/gates.py" framework 2026A --root .     #
 | `framework` | `求解/模型推导/框架设计.md` 存在且含 核心思想 / 核心量 / 递进 / 命题树 |
 | `derivation` | 每份 `问题X_数学推导.md` ≥200 字符且含量纲/单位分析 |
 | `coding` | 每个 `求解/问题X/` 至少一个语法通过的 `.py`，且 `结果/`、`图片/` 非空 |
-| `verifier` | `求解/verifier-report.md` ≥100 字符；`分歧率：x%` <10% PASS、10–30% SUSPECT（必须出现仲裁结论）、>30% FAIL；报告里找不到分歧率只记 WARN |
+| `verifier` | `求解/verifier-report.md` ≥100 字符；`分歧率：x%` <10% PASS、10–30% SUSPECT（必须出现仲裁结论）、>30% FAIL；报告里找不到分歧率直接 FAIL（WARN 不等于通过） |
 | `paper` | `论文.pdf` 存在 + verify_all 的论文侧全过（`compile`/`code`/`figures` 允许 N/A，由各自阶段门负责） |
 
 退出码与 verify_all 同口径：`0` 通过 / `3` 无失败无缺失但有未能验证项 / `1` 不通过 / `2` 输入错误。
@@ -239,7 +251,7 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 
 环境阻断时先报"缺什么 + 已采用的降级方案 + 影响"，其余情况自行判断继续。
 
-## 7. 代码实现层：Python 标准化计算工具包（v1.2.0 新增，v1.3.2 沿用）
+## 7. 代码实现层：Python 标准化计算工具包（v1.2.0 新增，v1.3.3 沿用）
 
 > 本层是增量追加的**代码实现层**，位置在原有模型方法论（§3 模型库索引与各篇 M01–M43）之后；原有章节、模型编号、五阶段门禁与审稿逻辑一字未改。
 >

@@ -179,18 +179,51 @@ def _submission_date(thresholds: dict[str, Any], explicit: str | date | None) ->
     return _parse_date(raw) if raw else None
 
 
-def _derive_path_ok(workspace: Path, raw: Any) -> tuple[bool, str]:
+def _norm_anchor(text: str) -> str:
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", text.lower())
+
+
+def _derive_path_ok(
+    workspace: Path,
+    raw: Any,
+    statement: str = "",
+    terms: list[str] | None = None,
+) -> tuple[bool, str]:
     text = str(raw or "").strip()
     if not text:
         return False, "缺 derivationRef"
-    path_text = text.split("#", 1)[0].strip()
+    path_text, _, anchor = text.partition("#")
+    path_text = path_text.strip()
+    anchor = anchor.strip()
     if not path_text:
         return False, "derivationRef 缺文件路径"
     path = Path(path_text)
     if not path.is_absolute():
         path = workspace / path
+    try:
+        path.resolve().relative_to(workspace.resolve())
+    except ValueError:
+        return False, f"derivationRef 越界: {path_text}"
     if not path.is_file():
         return False, f"derivationRef 指向的文件不存在: {path_text}"
+    content = read_text(path)
+    if anchor:
+        headings = [
+            _norm_anchor(match.group(1))
+            for match in re.finditer(r"^#{1,6}\s+(.+)$", content, re.M)
+        ]
+        normalized = _norm_anchor(anchor)
+        if not any(normalized == heading or normalized in heading or heading in normalized for heading in headings if heading):
+            return False, f"derivationRef 锚点不存在: #{anchor}"
+    keywords = [item.strip() for item in (terms or []) if item.strip()]
+    if not keywords:
+        keywords = [
+            item for item in re.findall(r"[A-Za-z]{3,}|[\u4e00-\u9fff]{2,}", statement)
+            if item not in {"本文", "方法", "模型", "公式", "其中", "通用", "自推导", "适用", "条件"}
+        ]
+    matched = [item for item in keywords if item.lower() in content.lower()]
+    if len(set(matched)) < min(2, len(set(keywords)) or 2):
+        return False, f"derivationRef 内容与 statement/paperTerms 不匹配（命中 {len(set(matched))} 个关键词）"
     return True, ""
 
 
@@ -225,7 +258,12 @@ def _entry_source_state(
             return {"kind": "fail", "reason": f"{key}: generic-self-derived 条目不得挂外部 URL/DOI"}
         if not str(entry.get("statement") or entry.get("claim") or "").strip():
             return {"kind": "fail", "reason": f"{key}: 通用条目缺 statement/claim"}
-        ok, reason = _derive_path_ok(workspace, entry.get("derivationRef") or entry.get("derivation_ref"))
+        ok, reason = _derive_path_ok(
+            workspace,
+            entry.get("derivationRef") or entry.get("derivation_ref"),
+            str(entry.get("statement") or entry.get("claim") or ""),
+            _as_list(entry.get("paperTerms") or entry.get("paper_terms")),
+        )
         if not ok:
             return {"kind": "fail", "reason": f"{key}: {reason}"}
         return {"kind": "generic", "reason": ""}
@@ -238,7 +276,12 @@ def _entry_source_state(
                 return {"kind": "fail", "reason": f"{key}: 教材来源字段不全（title/作者/出版社/年份/页码）"}
             return {"kind": "offline", "reason": ""}
         if not has_external:
-            ok, reason = _derive_path_ok(workspace, entry.get("derivationRef") or entry.get("derivation_ref"))
+            ok, reason = _derive_path_ok(
+                workspace,
+                entry.get("derivationRef") or entry.get("derivation_ref"),
+                str(entry.get("statement") or entry.get("claim") or ""),
+                _as_list(entry.get("paperTerms") or entry.get("paper_terms")),
+            )
             if not ok:
                 return {"kind": "fail", "reason": f"{key}: {reason}"}
             return {"kind": "generic", "reason": ""}

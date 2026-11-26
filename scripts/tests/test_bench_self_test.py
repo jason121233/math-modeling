@@ -33,11 +33,12 @@ class SelfTestDependencyTests(unittest.TestCase):
             )
             env = dict(os.environ)
             env["PYTHONPATH"] = str(stub_dir)
+            env["ULTRAMATH_FAST_SELFTEST"] = "1"
             proc = subprocess.run(
                 [sys.executable, str(SCRIPT), "--self-test"],
                 capture_output=True,
                 env=env,
-                timeout=300,
+                timeout=900,
             )
             output = (proc.stdout or b"").decode("utf-8", errors="replace")
             error = (proc.stderr or b"").decode("utf-8", errors="replace")

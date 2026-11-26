@@ -41,6 +41,7 @@ class ReviewLoopState:
     rounds: list[dict[str, Any]] = field(default_factory=list)
     known_findings: list[str] = field(default_factory=list)
     converged: bool = False
+    status: str = "running"
     converge_reason: str | None = None
     final_report: str | None = None
     schema_version: str = "1.0"
@@ -75,6 +76,7 @@ def load_state(path: Path) -> ReviewLoopState:
         rounds=list(data.get("rounds", [])),
         known_findings=[str(item) for item in data.get("known_findings", [])],
         converged=bool(data.get("converged", False)),
+        status=str(data.get("status", "converged" if data.get("converged") else "running")),
         converge_reason=data.get("converge_reason"),
         final_report=data.get("final_report"),
         schema_version=str(data.get("schema_version", "1.0")),

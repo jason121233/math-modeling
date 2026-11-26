@@ -1,4 +1,4 @@
-﻿label,precision,recall,f1
-flat,0.92,0.94,0.93
-mod,0.88,0.86,0.87
-tv,0.9,0.92,0.91
+﻿class,recall,f1
+flat,0.9,0.9114
+mod,0.875,0.8642
+tv,0.95,0.95

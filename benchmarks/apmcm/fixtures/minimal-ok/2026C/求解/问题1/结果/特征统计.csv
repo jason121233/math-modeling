@@ -1,4 +1,4 @@
-﻿call_type,feature,mean,sd,median
-flat,mfcc_mean,0.31,0.05,0.3
-mod,mfcc_mean,0.27,0.04,0.26
-tv,mfcc_mean,0.35,0.06,0.34
+﻿call_type,mean,std,n
+flat,0.245,0.0291,40
+mod,0.345,0.0291,40
+tv,0.445,0.0291,40

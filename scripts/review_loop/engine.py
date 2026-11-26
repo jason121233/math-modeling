@@ -213,12 +213,23 @@ def _decide_convergence(
     if blocking_count == 0:
         return True, "无 BLOCK/MAJOR 阻断项"
     reason = f"仍有 {blocking_count} 项 BLOCK/MAJOR 阻断项未解决"
+    # P0-05：预算耗尽/连续无新 finding 只表示“停止”，绝不等于收敛。
     streak = _trailing_no_new_rounds(state)
     if streak >= state.max_no_new_rounds:
-        return True, f"连续 {state.max_no_new_rounds} 轮无新 finding({reason}，需人工介入)"
+        return False, f"连续 {state.max_no_new_rounds} 轮无新 finding，停止自动循环（{reason}，需人工介入）"
     if len(state.rounds) >= state.max_rounds:
-        return True, f"达到迭代预算({state.max_rounds} 轮)({reason}，需人工介入)"
+        return False, f"达到迭代预算({state.max_rounds} 轮)，停止自动循环（{reason}，需人工介入）"
     return False, reason
+
+
+def _budget_stopped(state: ReviewLoopState, blocking_count: int) -> bool:
+    """预算/连续无新 finding 只触发 stopped_for_human，不是 converged。"""
+    if blocking_count <= 0:
+        return False
+    return (
+        _trailing_no_new_rounds(state) >= state.max_no_new_rounds
+        or len(state.rounds) >= state.max_rounds
+    )
 
 
 def _load_round_findings(path: Path) -> list[dict[str, Any]]:
@@ -260,9 +271,17 @@ def record_and_converge(
     }
     record_round(state, round_no, round_payload)
     converged, reason = _decide_convergence(state, blocking_count, rejected_count, error_count)
+    stopped = _budget_stopped(state, blocking_count)
     state.converged = converged
+    state.status = "converged" if converged else ("stopped_for_human" if stopped else "running")
     state.converge_reason = reason
-    return {"converged": converged, "reason": reason}
+    return {
+        "converged": converged,
+        "stopped": stopped,
+        "needs_human": stopped or (blocking_count > 0 and not converged),
+        "status": state.status,
+        "reason": reason,
+    }
 
 
 def run_reverify(
@@ -307,8 +326,9 @@ def _cmd_init(args: argparse.Namespace, root: Path) -> int:
         max_rounds=args.rounds,
         max_no_new_rounds=args.max_no_new,
     )
+    state.status = "running"
     save_state(state, path)
-    print_json({"state": str(path), "converged": False, "forced": existed and bool(args.force)})
+    print_json({"state": str(path), "converged": False, "status": state.status, "forced": existed and bool(args.force)})
     return EXIT_OK
 
 
@@ -356,7 +376,9 @@ def _cmd_round(args: argparse.Namespace, root: Path) -> int:
     converged, reason = _decide_convergence(
         state, total_blocking, summary["rejected_count"], summary["error_count"]
     )
+    stopped = _budget_stopped(state, total_blocking)
     state.converged = converged
+    state.status = "converged" if converged else ("stopped_for_human" if stopped else "running")
     state.converge_reason = reason
     save_state(state, state_path_for(workspace))
     summary["blocking_count"] = total_blocking
@@ -364,9 +386,10 @@ def _cmd_round(args: argparse.Namespace, root: Path) -> int:
     summary["round_blocking_count"] = len(summary["verified_blocking"]) + len(summary["pending_blocking"])
     summary["pending_blocking_count"] = len(summary["pending_blocking"])
     summary["converged"] = converged
+    summary["stopped"] = stopped
+    summary["status"] = state.status
     summary["converge_reason"] = reason
-    # 因"连续无新 finding / 达到预算"而收敛但仍有阻断项：必须人工介入，不能当干净通过
-    summary["needs_human"] = bool(converged and total_blocking)
+    summary["needs_human"] = bool(stopped or total_blocking)
     summary["rounds_recorded"] = len(state.rounds)
     print_json(summary)
     return EXIT_OK
@@ -443,21 +466,28 @@ def _cmd_finalize(args: argparse.Namespace, root: Path) -> int:
     """
     workspace = resolve_workspace(root, args.problem)
     state = _load_or_create_state(workspace, args.problem)
-    if not state.converged and not args.force:
+    open_items = open_blocking(state)
+    last_round = state.rounds[-1] if state.rounds else {}
+    rejected = int(last_round.get("rejected_count", 0) or 0)
+    errors = int(last_round.get("error_count", 0) or 0)
+    clean = state.converged and not open_items and rejected == 0 and errors == 0
+    if not clean:
         print_json(
             {
-                "error": "账本尚未收敛，拒绝登记终审报告",
+                "error": "未收敛，需人工介入；拒绝登记终审报告",
                 "converge_reason": state.converge_reason,
-                "open_blocking": len(open_blocking(state)),
-                "hint": "先跑 round/reverify 直至收敛；确需强制终审加 --force",
+                "status": state.status,
+                "open_blocking": len(open_items),
+                "rejected_count": rejected,
+                "error_count": errors,
                 "converged": False,
             }
         )
-        return EXIT_FAIL
-    forced = not state.converged
+        return 3
     state.final_report = args.report
+    state.status = "converged"
     save_state(state, state_path_for(workspace))
-    print_json({"final_report": state.final_report, "converged": state.converged, "forced": forced})
+    print_json({"final_report": state.final_report, "converged": True, "forced": False, "status": state.status})
     return EXIT_OK
 
 
@@ -472,6 +502,7 @@ def _cmd_status(args: argparse.Namespace, root: Path) -> int:
             "known_findings": len(state.known_findings),
             "open_blocking": len(open_blocking(state)),
             "converged": state.converged,
+            "status": state.status,
             "converge_reason": state.converge_reason,
             "final_report": state.final_report,
         }

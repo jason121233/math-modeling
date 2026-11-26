@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +19,20 @@ def _read_csv(path: Path) -> tuple[list[str], list[list[str]]]:
 
 
 def _column(header: list[str], aliases: tuple[str, ...]) -> int | None:
-    normalized = [cell.lower().replace("_", "").replace("-", "") for cell in header]
+    """列名子串匹配，并去掉单位后缀：距离(m) → 距离。"""
+    normalized = [
+        re.sub(r"（[^）]*）|\([^)]*\)|\[[^]]*\]|（|）", "", cell).lower().replace("_", "").replace("-", "").strip()
+        for cell in header
+    ]
     for alias in aliases:
-        key = alias.lower().replace("_", "").replace("-", "")
+        key = alias.lower().replace("_", "").replace("-", "").strip()
+        if not key:
+            continue
         if key in normalized:
             return normalized.index(key)
+        for index, cell in enumerate(normalized):
+            if len(key) >= 2 and key in cell:
+                return index
     return None
 
 
@@ -35,11 +45,15 @@ def _values(table: tuple[list[str], list[list[str]]], aliases: tuple[str, ...]) 
 
 
 def _number(value: str) -> float | None:
-    text = value.strip().replace("%", "")
+    text = value.strip()
+    percent = text.endswith("%") or text.endswith("％")
+    text = text.rstrip("%％").strip()
     try:
         number = float(text)
     except ValueError:
         return None
+    if percent:
+        number /= 100.0
     return number if number == number and abs(number) != float("inf") else None
 
 

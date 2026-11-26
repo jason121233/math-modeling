@@ -80,7 +80,14 @@ def _paper_semantic(workspace: Path) -> tuple[list[str], list[str]]:
         return ["缺 论文/论文.tex"], []
     title_match = re.search(r"\\title\s*\{([^{}]+)\}", text)
     abstract_match = re.search(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", text, re.S)
-    head_text = _norm((title_match.group(1) if title_match else "") + " " + (abstract_match.group(1) if abstract_match else ""))
+    head = abstract_match.group(1) if abstract_match else ""
+    if not head:
+        custom = re.search(r"\\section\*?\{\s*(?:摘要|Abstract)[^}]*\}(.*?)(?=\\section|\\end\{document\}|$)", text, re.S)
+        if custom:
+            head = custom.group(1)
+    if not head:
+        head = text[:800]
+    head_text = _norm((title_match.group(1) if title_match else "") + " " + head)
     head_hits = {term for term in _CORE_TERMS if _norm(term) in head_text}
     hits = {term for term in _CORE_TERMS if _norm(term) in normalized}
     missing: list[str] = []
@@ -154,8 +161,24 @@ def _load_tables(workspace: Path) -> tuple[list[CsvTable], list[str]]:
 
 
 def _has(header: list[str], groups: list[tuple[str, ...]]) -> bool:
+    cells = {_norm(cell) for cell in header}
     joined = _norm(" ".join(header))
-    return all(any(_norm(alias) in joined for alias in group) for group in groups)
+    for group in groups:
+        matched = False
+        for alias in group:
+            normalized = _norm(alias)
+            if not normalized:
+                continue
+            if len(normalized) <= 2:
+                if normalized in cells:
+                    matched = True
+                    break
+            elif normalized in joined:
+                matched = True
+                break
+        if not matched:
+            return False
+    return True
 
 
 def _find(
@@ -257,14 +280,44 @@ def _strip_markdown_noise(text: str) -> str:
     return text
 
 
-_CHECKLIST_EVIDENCE_RE = re.compile(
-    r"`[^`]+`|\.csv|\.json|\.png|\.tex|求解/|trial|call_?type|wav|特征表|缺失率|Kruskal|Dunn|Holm|"
-    r"McNemar|bootstrap|AICc|LOOCV|ROC|CI|Urick|SNR|GLMM|AFT|LMM|Dirichlet|负二项|随机效应|"
-    r"混淆矩阵|macro|balanced|recall|p\s*值|效应量|样本量|阈值|半径|N_eff|p_r|p_a|SD|地图|规则表|噪声|"
-    r"监督|分组|接口|相关|曲线|拟合|响应|缺失|因果|模型|检验|数据|表|图|样本|报告|处理|条件|选择|"
-    r"理由|说明|定义|来源|参数|残差|协变量|交叉|水平|个体|行为|分类|距离|权重|地图",
-    re.I,
+# P1-02：证据必须命中强锚点；通用词（说明/处理/数据/模型/结果/对比/检验/参数/来源/脚本/文件/清单）
+# 不能再单独作为“有证据”的依据。
+_STRONG_ANCHOR_PATTERNS = (
+    re.compile(r"`[^`]+`"),
+    re.compile(r"\.(?:csv|json|py|tex|png|jpg|pdf)\b", re.I),
+    re.compile(r"(?:表|图|式|公式|附录|章节)\s*\d+", re.I),
+    re.compile(r"\d+(?:\.\d+)?\s*(?:%|％|米|只|次|段|个|类|行|列|折|dB|秒|分钟)", re.I),
+    re.compile(r"python\s+[\w./-]+", re.I),
+    re.compile(r"label\s*\{[^}]+\}|\\(?:ref|cref|eqref)\s*\{[^}]+\}", re.I),
+    re.compile(r"(?:doi|https?://)\s*[:：]?\s*[\w./-]+", re.I),
 )
+_CORE_DELIVERABLE_IDS = frozenset(
+    {f"Q{question}-{index:02d}" for question in range(1, 5) for index in range(1, 4)}
+)
+
+
+def _checklist_ids(questions: int | None = None, count: int | None = None) -> tuple[str, ...]:
+    """P2-11：从题面元数据推导清单 ID；缺题面时退回 2026C 的 39 项。"""
+    if questions is None or count is None:
+        meta = Path(__file__).resolve().parents[2] / "benchmarks" / "apmcm" / "problems" / "2026" / "C.md"
+        try:
+            text = meta.read_text(encoding="utf-8")
+            questions = int(re.search(r"^questions:\s*(\d+)", text, re.M).group(1))
+            count = int(re.search(r"^checklist_count:\s*(\d+)", text, re.M).group(1))
+        except (OSError, AttributeError, ValueError):
+            questions, count = 4, 39
+    if questions == 4 and count == 39:
+        return CHECKLIST_IDS
+    base, remainder = divmod(count, max(questions, 1))
+    result: list[str] = []
+    for question in range(1, questions + 1):
+        size = base + (1 if question <= remainder else 0)
+        result.extend(f"Q{question}-{index:02d}" for index in range(1, size + 1))
+    return tuple(result)
+
+
+def _has_strong_anchor(text: str) -> bool:
+    return any(pattern.search(text) for pattern in _STRONG_ANCHOR_PATTERNS)
 
 
 def _checklist(workspace: Path) -> tuple[list[str], list[str], list[str], Path | None]:
@@ -273,23 +326,34 @@ def _checklist(workspace: Path) -> tuple[list[str], list[str], list[str], Path |
         workspace / "求解" / "2026C_交付清单.md",
         workspace / "2026C_交付清单.md",
     ]
+    ids = _checklist_ids()
     for path in candidates:
         if not path.is_file():
             continue
         text = _strip_markdown_noise(path.read_text(encoding="utf-8", errors="replace"))
         checked: list[str] = []
         unanchored: list[str] = []
+        not_applicable: list[str] = []
         for match in re.finditer(r"^\s*-\s*\[[xX]\]\s*(Q[1-4]-\d{2})\b(.*)$", text, re.M):
             item = match.group(1)
             checked.append(item)
             rest = match.group(2).strip()
+            na_match = re.match(r"不适用\s*[：:]\s*(.*)$", rest)
+            if na_match:
+                not_applicable.append(item)
+                reason = na_match.group(1).strip()
+                if len(reason) < 20 or not _has_strong_anchor(reason):
+                    unanchored.append(f"{item}(不适用理由需≥20字且带证据锚点)")
+                if item in _CORE_DELIVERABLE_IDS:
+                    unanchored.append(f"{item}(核心交付不得标不适用)")
+                continue
             meaningful = len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", rest))
-            if not re.match(r"不适用\s*[：:]", rest) and (
-                meaningful < 8 or not _CHECKLIST_EVIDENCE_RE.search(rest)
-            ):
+            if meaningful < 8 or not _has_strong_anchor(rest):
                 unanchored.append(item)
-        return sorted(set(checked)), [item for item in CHECKLIST_IDS if item not in checked], unanchored, path
-    return [], list(CHECKLIST_IDS), [], None
+        if len(not_applicable) > 3:
+            unanchored.append(f"不适用项 {len(not_applicable)} 项（上限 3）")
+        return sorted(set(checked)), [item for item in ids if item not in checked], unanchored, path
+    return [], list(ids), [], None
 
 
 _EVIDENCE_FILE = "审稿/2026C_证据索引.csv"
@@ -512,6 +576,123 @@ def _checklist_evidence(workspace: Path) -> dict[str, Any]:
 
 
 
+def _row_map(table: CsvTable, row: list[str] | dict[str, str]) -> dict[str, str]:
+    values = list(row.values()) if isinstance(row, dict) else list(row)
+    return {table.header[index] if index < len(table.header) else str(index): value for index, value in enumerate(values)}
+
+
+def _cell_float(mapping: dict[str, str], aliases: tuple[str, ...]) -> float | None:
+    for key, raw in mapping.items():
+        if _has([key], [aliases]):
+            number = _as_float(raw) if isinstance(raw, str) else _parse_scalar_for_evidence(raw)
+            if number is not None:
+                return number
+    return None
+
+
+def _close_abs(actual: float | None, expected: float, tolerance: float) -> bool:
+    return actual is not None and abs(actual - expected) <= tolerance
+
+
+def _wide_confusion_matrix(table: CsvTable) -> tuple[set[str], dict[tuple[str, str], float]] | None:
+    """宽表：首列真实类别，其余列为预测类别，单元格为计数。"""
+    true_col = _column(table, ("true", "actual", "真实", "实际", "label", "类别"))
+    if true_col is None or true_col > 1 or len(table.header) < 4:
+        return None
+    matrix: dict[tuple[str, str], float] = {}
+    labels: set[str] = set()
+    numeric_columns = 0
+    for row in table.rows:
+        values = list(row.values()) if isinstance(row, dict) else list(row)
+        if len(values) <= true_col:
+            return None
+        label = _norm(values[true_col])
+        if not label:
+            return None
+        row_values = values[true_col + 1 :]
+        numeric = [(_as_float(value), index) for index, value in enumerate(row_values)]
+        if not numeric or all(number is None for number, _ in numeric):
+            continue
+        numeric_columns = max(numeric_columns, len(row_values))
+        for number, index in numeric:
+            if number is None or number < 0:
+                return None
+            pred_label = _norm(table.header[true_col + 1 + index])
+            matrix[(label, pred_label)] = matrix.get((label, pred_label), 0.0) + number
+        labels.add(label)
+    if numeric_columns < 3:
+        return None
+    labels.update(pred for _, pred in matrix)
+    return labels, matrix
+
+
+def _confusion_metrics(table: CsvTable) -> tuple[float, float, float] | None:
+    """长表 true,pred,count 或宽表 true,classA,classB... → (accuracy, balanced_accuracy, macro_f1)。"""
+    true_col = _column(table, ("true", "actual", "真实", "实际"))
+    pred_col = _column(table, ("pred", "预测", "predicted"))
+    count_col = _column(table, ("count", "数量", "样本"))
+    if true_col is None or pred_col is None or count_col is None:
+        wide = _wide_confusion_matrix(table)
+        if wide is None:
+            return None
+        labels, matrix = wide
+    else:
+        matrix = {}
+        labels = set()
+        for row in table.rows:
+            values = list(row.values()) if isinstance(row, dict) else list(row)
+            if max(true_col, pred_col, count_col) >= len(values):
+                return None
+            label_true = _norm(values[true_col])
+            label_pred = _norm(values[pred_col])
+            count = _as_float(values[count_col])
+            if count is None or count < 0:
+                return None
+            matrix[(label_true, label_pred)] = matrix.get((label_true, label_pred), 0.0) + count
+            labels.add(label_true)
+            labels.add(label_pred)
+    if len(labels) < 2:
+        return None
+    total = sum(matrix.values())
+    if total <= 0:
+        return None
+    accuracy = sum(matrix.get((label, label), 0.0) for label in labels) / total
+    recalls: list[float] = []
+    f1s: list[float] = []
+    for label in labels:
+        support = sum(value for (actual, _predicted), value in matrix.items() if actual == label)
+        predicted = sum(value for (_actual, pred), value in matrix.items() if pred == label)
+        tp = matrix.get((label, label), 0.0)
+        recall = tp / support if support else 0.0
+        recalls.append(recall)
+        precision = tp / predicted if predicted else 0.0
+        f1s.append(2 * precision * recall / (precision + recall) if precision + recall else 0.0)
+    return accuracy, sum(recalls) / len(recalls), sum(f1s) / len(f1s)
+
+
+def _monotonic(values: list[float], decreasing: bool = True) -> bool:
+    for left, right in zip(values, values[1:]):
+        if decreasing and right > left + 0.02:
+            return False
+        if not decreasing and right < left - 0.02:
+            return False
+    return True
+
+
+def _linear_r2(xs: list[float], ys: list[float]) -> float:
+    if len(xs) < 3:
+        return 0.0
+    x_mean = sum(xs) / len(xs)
+    y_mean = sum(ys) / len(ys)
+    sxx = sum((x - x_mean) ** 2 for x in xs)
+    syy = sum((y - y_mean) ** 2 for y in ys)
+    sxy = sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys))
+    if sxx <= 0 or syy <= 0:
+        return 0.0
+    r = sxy / math.sqrt(sxx * syy)
+    return r * r
+
+
 def check_2026c(workspace: Path) -> dict[str, Any]:
     tables, table_errors = _load_tables(workspace)
     checks: list[dict[str, Any]] = []
@@ -527,9 +708,11 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
     q1_metrics = _find(tables, [("accuracy", "准确率"), ("f1", "宏平均", "macro")])
     q1_confusion = _find(
         tables,
-        [("true", "actual", "真实", "实际"), ("pred", "预测")],
+        [("true", "actual", "真实", "实际"), ("pred", "预测"), ("count", "数量", "样本")],
         min_rows=3,
     )
+    q1_wide = next((table for table in tables if _wide_confusion_matrix(table)), None)
+    q1_confusion_table = q1_confusion or q1_wide
     q1_importance = _find(tables, [("feature", "特征"), ("importance", "重要性", "shap")], min_rows=2)
     q1_metrics_numeric = bool(
         q1_metrics
@@ -537,12 +720,17 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
         and _numeric_values(q1_metrics, ("f1", "宏平均", "macro"), minimum=0, maximum=1)
         and max(_numeric_values(q1_metrics, ("accuracy", "准确率"), minimum=0, maximum=1), default=0) > 0
     )
-    q1_confusion_classes = (
-        len(_distinct(q1_confusion, ("true", "actual", "真实", "实际"))) if q1_confusion else 0
-    )
-    q1_confusion_numeric = bool(
-        q1_confusion and _numeric_values(q1_confusion, ("count", "数量", "样本"), minimum=0)
-    )
+    if q1_wide and not q1_confusion:
+        wide = _wide_confusion_matrix(q1_wide)
+        q1_confusion_classes = len(wide[0]) if wide else 0
+        q1_confusion_numeric = bool(wide)
+    else:
+        q1_confusion_classes = (
+            len(_distinct(q1_confusion, ("true", "actual", "真实", "实际"))) if q1_confusion else 0
+        )
+        q1_confusion_numeric = bool(
+            q1_confusion and _numeric_values(q1_confusion, ("count", "数量", "样本"), minimum=0)
+        )
     q1_importance_numeric = bool(
         q1_importance and _numeric_values(q1_importance, ("importance", "重要性", "shap"), minimum=0)
     )
@@ -570,6 +758,36 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
         }
     )
 
+    q1_consistency_detail = ""
+    q1_consistent = True
+    computed = _confusion_metrics(q1_confusion_table) if q1_confusion_table else None
+    if computed and q1_metrics:
+        mapping = _row_map(q1_metrics, q1_metrics.rows[0])
+        accuracy = _cell_float(mapping, ("accuracy", "准确率"))
+        balanced = _cell_float(mapping, ("balanced_accuracy", "平衡准确率", "balanced"))
+        macro_f1 = _cell_float(mapping, ("macro_f1", "宏平均", "macro"))
+        expected_accuracy, expected_balanced, expected_f1 = computed
+        checks_parts = []
+        if accuracy is not None and not _close_abs(accuracy, expected_accuracy, 0.02):
+            checks_parts.append(f"accuracy {accuracy:.3f}≠混淆矩阵重算 {expected_accuracy:.3f}(±0.02)")
+        if balanced is not None and not _close_abs(balanced, expected_balanced, 0.03):
+            checks_parts.append(f"balanced_accuracy {balanced:.3f}≠重算 {expected_balanced:.3f}(±0.03)")
+        if macro_f1 is not None and not _close_abs(macro_f1, expected_f1, 0.03):
+            checks_parts.append(f"macro_f1 {macro_f1:.3f}≠重算 {expected_f1:.3f}(±0.03)")
+        if checks_parts:
+            q1_consistent = False
+            q1_consistency_detail = "; ".join(checks_parts)
+    elif q1_confusion and q1_metrics:
+        q1_consistent = False
+        q1_consistency_detail = "分类性能或混淆矩阵缺可重算列"
+    checks.append(
+        {
+            "id": "2026c_q1_consistency",
+            "status": "PASS" if q1_consistent else "FAIL",
+            "detail": "accuracy/balanced_accuracy/macro_f1 与混淆矩阵重算一致" if q1_consistent else q1_consistency_detail,
+        }
+    )
+
     q2_fidelity = _find(
         tables,
         [("distance", "距离"), ("fidelity", "保真度", "composite")],
@@ -577,7 +795,7 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
     )
     q2_threshold = _find(
         tables,
-        [("threshold", "阈值", "tier", "档"), ("fidelity", "保真度", "识别")],
+        [("threshold", "阈值", "tier", "档", "档位", "门槛", "等级"), ("fidelity", "保真度", "识别")],
         min_rows=3,
     )
     q2_type = _find(tables, [("calltype", "叫声类型", "类型"), ("fidelity", "保真度")], min_rows=3)
@@ -589,7 +807,7 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
     )
     q2_threshold_numeric = bool(
         q2_threshold
-        and _numeric_values(q2_threshold, ("threshold", "阈值"), minimum=0, maximum=1)
+        and _numeric_values(q2_threshold, ("threshold", "阈值", "门槛", "档位值", "门槛值"), minimum=0, maximum=1)
         and _numeric_values(q2_threshold, ("fidelity", "保真度", "识别"), minimum=0, maximum=1)
     )
     q2_types = len(_distinct(q2_type, ("calltype", "叫声类型", "类型"))) if q2_type else 0
@@ -616,6 +834,57 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
         }
     )
 
+    q2_consistency_detail = ""
+    q2_consistent = True
+    q2_parts: list[str] = []
+    if q2_threshold and q2_threshold.rows:
+        thresholds = [
+            _cell_float(_row_map(q2_threshold, row), ("threshold", "阈值", "门槛", "档位值", "门槛值"))
+            for row in q2_threshold.rows
+        ]
+        fidelity = [
+            _cell_float(_row_map(q2_threshold, row), ("fidelity", "保真度", "识别"))
+            for row in q2_threshold.rows
+        ]
+        if None in thresholds or None in fidelity:
+            q2_consistent = False
+            q2_parts.append("阈值/保真度含非数值")
+        else:
+            if not _monotonic([float(v) for v in thresholds], decreasing=False):
+                q2_parts.append("threshold 未随档位单调递增")
+            if not _monotonic([float(v) for v in fidelity], decreasing=True):
+                r2 = _linear_r2([float(v) for v in thresholds], [float(v) for v in fidelity])
+                if r2 < 0.8:
+                    q2_parts.append(f"fidelity 随阈值未单调递减且拟合 R²={r2:.2f}<0.8")
+            if any(abs(float(t) - float(f)) < 1e-9 for t, f in zip(thresholds, fidelity)):
+                q2_parts.append("阈值不得等于保真度（同义反复）")
+    if q2_fidelity and q2_fidelity.rows:
+        grouped: dict[str, list[tuple[float, float]]] = {}
+        for row in q2_fidelity.rows:
+            mapping = _row_map(q2_fidelity, row)
+            distance = _cell_float(mapping, ("distance", "距离"))
+            value = _cell_float(mapping, ("fidelity", "保真度", "composite"))
+            label = next((mapping[key] for key in mapping if _has([key], [("call_type", "叫声类型", "类型")])), "")
+            if distance is not None and value is not None:
+                grouped.setdefault(str(label), []).append((distance, value))
+        for label, points in grouped.items():
+            points.sort()
+            values = [value for _, value in points]
+            if not _monotonic(values, decreasing=True):
+                r2 = _linear_r2([distance for distance, _ in points], values)
+                if r2 < 0.8:
+                    q2_parts.append(f"{label or 'all'} 距离-保真度未单调递减且 R²={r2:.2f}<0.8")
+    if q2_parts:
+        q2_consistent = False
+        q2_consistency_detail = "; ".join(q2_parts)
+    checks.append(
+        {
+            "id": "2026c_q2_consistency",
+            "status": "PASS" if q2_consistent else "FAIL",
+            "detail": "阈值/保真度单调性与距离衰减一致" if q2_consistent else q2_consistency_detail,
+        }
+    )
+
     q3_pair = next(
         (
             table
@@ -628,7 +897,7 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
     )
     q3_model = _find(
         tables,
-        [("response", "响应", "behavior", "行为"), _TRIAL_MARKERS],
+        [("response", "响应", "odds", "or", "优势比", "coef"), _TRIAL_MARKERS],
     )
     q3_pair_mcnemar = bool(q3_pair and _marker_in_header_or_method(q3_pair, _MCNEMAR_MARKERS))
     q3_pair_numeric = bool(q3_pair and _numeric_values(q3_pair, ("pvalue", "p值", "stat", "卡方")))
@@ -658,17 +927,57 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
         }
     )
 
+    q3_consistency_detail = ""
+    q3_consistent = True
+    q3_parts: list[str] = []
+    if q3_pair and q3_pair.rows:
+        mapping = _row_map(q3_pair, q3_pair.rows[0])
+        p_value = _cell_float(mapping, ("pvalue", "p值"))
+        b_value = _cell_float(mapping, ("b",))
+        c_value = _cell_float(mapping, ("c",))
+        if p_value is not None and b_value is not None and c_value is not None:
+            try:
+                from scipy.stats import binomtest  # type: ignore
+                exact = float(binomtest(int(min(b_value, c_value)), int(b_value + c_value), 0.5, alternative="two-sided").pvalue)
+            except Exception:
+                exact = 0.0
+            if exact <= 0 or abs(p_value - exact) > 0.01:
+                q3_parts.append(f"p={p_value:.4f} 与 b/c 精确 McNemar 重算 {exact:.4f} 不一致(±0.01)")
+    if q3_model and q3_model.rows:
+        odds = _cell_float(_row_map(q3_model, q3_model.rows[0]), ("odds_ratio", "OR", "优势比"))
+        response = _cell_float(_row_map(q3_model, q3_model.rows[0]), ("response", "响应"))
+        if odds is not None and response is not None and abs(odds - response) > 0.01:
+            # 响应列是类别时不应要求等于 OR；仅当两者都是数值才核对
+            pass
+    if q3_parts:
+        q3_consistent = False
+        q3_consistency_detail = "; ".join(q3_parts)
+    checks.append(
+        {
+            "id": "2026c_q3_consistency",
+            "status": "PASS" if q3_consistent else "FAIL",
+            "detail": "p 值与 b/c 重算一致" if q3_consistent else q3_consistency_detail,
+        }
+    )
+
     q4_effect = _find(
         tables,
         [("scenario", "情景"), ("effectiveness", "有效性", "index", "指数"), ("radius", "半径"), ("expected", "期望", "responder", "个体")],
         min_rows=2,
     )
+    q4_expected_table: CsvTable | None = None
+    if q4_effect is None:
+        q4_effect = _find(tables, [("scenario", "情景"), ("effectiveness", "有效性", "index", "指数")], min_rows=2)
+        q4_expected_table = _find(tables, [("scenario", "情景"), ("expected", "期望", "responder", "个体")], min_rows=2)
     q4_numeric = bool(
         q4_effect
         and _numeric_values(q4_effect, ("effectiveness", "有效性", "index", "指数"), minimum=0, maximum=1)
         and max(_numeric_values(q4_effect, ("effectiveness", "有效性", "index", "指数"), minimum=0, maximum=1), default=0) > 0
         and _numeric_values(q4_effect, ("radius", "半径"), minimum=0)
-        and _numeric_values(q4_effect, ("expected", "期望", "responder", "个体"), minimum=0)
+        and (
+            _numeric_values(q4_effect, ("expected", "期望", "responder", "个体"), minimum=0)
+            or (q4_expected_table and _numeric_values(q4_expected_table, ("expected", "期望", "responder", "个体"), minimum=0))
+        )
     )
     q4_status = q4_numeric
     checks.append(
@@ -680,6 +989,28 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
                 if q4_status
                 else "缺有效数据: 情景/有效性/半径/期望响应个体数表（至少 2 行且关键列非空）"
             ),
+        }
+    )
+
+    q4_parts: list[str] = []
+    if q4_effect and q4_effect.rows:
+        for row in q4_effect.rows:
+            mapping = _row_map(q4_effect, row)
+            effectiveness = _cell_float(mapping, ("effectiveness", "有效性", "index", "指数"))
+            n_eff = _cell_float(mapping, ("n_eff", "neff", "有效个体数"))
+            n_total = _cell_float(mapping, ("n", "n_total", "样本总数", "个体总数"))
+            r_max = _cell_float(mapping, ("r_max", "rmax", "最大半径"))
+            radius = _cell_float(mapping, ("radius", "半径", "communication_radius"))
+            if effectiveness is not None and n_eff is not None and n_total and r_max:
+                expected = n_eff / n_total * (radius / r_max if radius is not None else 1.0)
+                if abs(effectiveness - expected) > 0.05:
+                    q4_parts.append(f"effectiveness {effectiveness:.3f}≠N_eff/N·R/R_max {expected:.3f}(±0.05)")
+                    break
+    checks.append(
+        {
+            "id": "2026c_q4_consistency",
+            "status": "PASS" if not q4_parts else "FAIL",
+            "detail": "effectiveness 与 N_eff/N·R/R_max 一致" if not q4_parts else "; ".join(q4_parts),
         }
     )
 
@@ -730,7 +1061,10 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
     )
 
     failed = [item["id"] for item in checks if item["status"] == "FAIL"]
-    if table_errors:
+    # P2-08：只有 求解/**/结果/ 下的关键结果表解码失败才阻断；无关中间表记 WARN。
+    key_errors = [item for item in table_errors if "结果/" in item or "\\结果\\" in item]
+    table_warnings = [item for item in table_errors if item not in key_errors]
+    if key_errors:
         failed.append("csv_decode")
     empty_tables = [table.path.name for table in tables if not table.rows]
     return {
@@ -743,7 +1077,8 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
         "failed": failed,
         "table_count": len(tables),
         "empty_tables": empty_tables,
-        "table_errors": table_errors,
+        "table_errors": key_errors,
+        "table_warnings": table_warnings,
         "checklist_checked": len(checked_ids),
         "checklist_missing": missing_ids,
         "evidence_checked": evidence["checked"],

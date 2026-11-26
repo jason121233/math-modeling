@@ -1432,7 +1432,11 @@ def demo(output_dir: str = "toolkit_demo_output") -> dict:
     # 统计：相关、t 检验、α、KMO/Bartlett
     corr = correlation_matrix(df_reg, method="pearson")
     ttest = ttest_independent(df_reg["x1"], df_reg["x2"])
-    survey = pd.DataFrame(rng.normal(size=(20, 5)), columns=[f"q{i}" for i in range(1, 6)])
+    latent = rng.normal(size=(20, 1))
+    survey = pd.DataFrame(
+        latent + rng.normal(0, 0.35, size=(20, 5)),
+        columns=[f"q{i}" for i in range(1, 6)],
+    )
     alpha = cronbach_alpha(survey)
     kmo = kmo_bartlett(survey)
 

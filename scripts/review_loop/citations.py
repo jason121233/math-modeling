@@ -478,6 +478,13 @@ def check_citations(
     external_refs = _external_refs(entries)
     unverified_refs = list(external_refs)
     verified_external = 0
+    # P1-12：没有 DOI/URL 的条目也列入 unverified；书籍/标准允许 note 说明纸质来源。
+    unidentified = [
+        entry.key
+        for entry in entries
+        if not _external_refs([entry])
+        and not re.search(r"(?i)(?:note|isbn|publisher|出版|标准号)[^\n]{0,40}(?:书|标准|print|paper|ISBN)", entry.text)
+    ]
     if external_refs:
         try:
             grades = load_grade_config(thresholds)
@@ -560,6 +567,7 @@ def check_citations(
     elif not entries:
         soft_issues.append("无文献表，访问日期未验证")
 
+    citation_warns = [f"{len(unidentified)} 条文献无 DOI/URL（unverified）: " + ", ".join(unidentified[:5])] if unidentified else []
     status = "FAIL" if issues else ("SKIP" if soft_issues else "PASS")
     detail_parts = [
         f"空括号={empty_brackets}",
@@ -571,6 +579,8 @@ def check_citations(
         detail_parts.append("; ".join(issues[:5]))
     elif soft_issues:
         detail_parts.append("; ".join(soft_issues[:3]))
+    elif citation_warns:
+        detail_parts.append("; ".join(citation_warns))
     elif density_note:
         detail_parts.append(density_note)
     return {
@@ -582,7 +592,10 @@ def check_citations(
         "citation_occurrences": citation_occurrences,
         "density_per_1000": round(density, 3),
         "external_unverified": len(unverified_refs),
+        "total_unverified": len(unverified_refs) + len(unidentified),
         "external_verified": verified_external,
+        "unverified_bibliography": len(unidentified),
+        "warns": citation_warns,
     }
 
 

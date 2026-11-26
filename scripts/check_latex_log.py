@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
@@ -72,8 +73,8 @@ def count_undefined_citations(text: str) -> int:
     )
 
 
-def analyze_log(text: str) -> dict[str, int]:
-    """统计日志中的硬错误/未定义引用/未定义 citation/缺字/警告/溢出盒数量。"""
+def analyze_log(text: str) -> dict[str, Any]:
+    """统计日志中的硬错误/未定义引用/未定义 citation/缺字/警告/溢出盒数量，以及是否真的产出 PDF。"""
     lines = text.splitlines()
     summary_refs = len(_UNDEFINED_REFERENCE_SUMMARY_RE.findall(text))
     return {
@@ -83,6 +84,9 @@ def analyze_log(text: str) -> dict[str, int]:
         "missing_characters": text.count(_MISSING_CHARACTER),
         "warnings": len(_ANY_WARNING.findall(text)),
         "overfull": len(_OVERFULL.findall(text)),
+        "has_output_written": bool(re.search(r"(?m)^Output written on .*\((\d+) pages?\)", text)),
+        "has_tex_source": bool(re.search(r"\(\./.*?\.tex", text)),
+        "pdf_pages": int(match.group(1)) if (match := re.search(r"(?m)^Output written on .*\((\d+) pages?\)", text)) else 0,
     }
 
 
@@ -104,6 +108,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="允许的错误行数上限 errors <= N（默认取 thresholds compile.maxErrorLines，即 0）",
     )
     parser.add_argument("--thresholds", default=None, help="thresholds.json 路径(默认按约定查找)")
+    parser.add_argument("--tex", default=None, help="对应 论文.tex；用于检查日志是否早于源文件（默认取日志同目录 论文.tex）")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     return parser
 
@@ -142,6 +147,13 @@ def main() -> None:
         sys.exit(EXIT_INPUT)
     counts = analyze_log(text)
     failure_reasons: list[str] = []
+    if not counts["has_output_written"]:
+        failure_reasons.append("缺 Output written on … (N pages)")
+    if not counts["has_tex_source"]:
+        failure_reasons.append("缺 (./论文.tex 编译入口证据")
+    tex = Path(args.tex) if args.tex else log_path.with_name("论文.tex")
+    if tex.is_file() and log_path.stat().st_mtime + 1.0 < tex.stat().st_mtime:
+        failure_reasons.append("日志早于 论文.tex，旧日志冒充")
     if counts["errors"] > expected:
         failure_reasons.append(f"错误行 {counts['errors']} > 上限 {expected}")
     if counts["undefined_references"]:

@@ -34,3 +34,7 @@ toolkit_demo_output/
 # 模板自带占位图（开箱编译用，不随用户求解产物忽略）
 !templates/论文/求解/
 !templates/论文/求解/**
+
+# 夹具 求解/ 例外会重新包含缓存目录；这里再排除
+benchmarks/**/求解/**/__pycache__/
+benchmarks/**/求解/**/*.pyc

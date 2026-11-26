@@ -60,6 +60,7 @@ class Check2026CTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "2026C"
             shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
+            (root / "求解" / "问题3" / "结果" / "配对检验.csv").unlink()
             (root / "求解" / "问题1" / "结果" / "配对检验.csv").write_text(
                 "p_value,test,response,oddsratio\n0.03,demo,head_up,1.8\n", encoding="utf-8"
             )
@@ -75,7 +76,7 @@ class Check2026CTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "2026C"
             shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
-            (root / "求解" / "问题1" / "结果" / "配对检验.csv").unlink()
+            (root / "求解" / "问题3" / "结果" / "配对检验.csv").unlink()
             result = check_2026c(root)
         self.assertEqual(result["status"], "FAIL", result)
         self.assertIn("2026c_q3", result["failed"])
@@ -105,7 +106,7 @@ class Check2026CTests(unittest.TestCase):
             shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
             index = root / "审稿" / "2026C_证据索引.csv"
             text = index.read_text(encoding="utf-8")
-            index.write_text(text.replace("Q1-02,求解/问题1/结果/数据质量.csv,value,120", "Q1-02,求解/问题1/结果/数据质量.csv,value,121"), encoding="utf-8")
+            index.write_text(text.replace("Q1-02,求解/问题1/结果/数据质量.csv,records,120", "Q1-02,求解/问题1/结果/数据质量.csv,records,121"), encoding="utf-8")
             result = check_2026c(root)
         self.assertEqual(result["status"], "FAIL", result)
         self.assertIn("2026c_evidence", result["failed"])
@@ -120,7 +121,7 @@ class Check2026CTests(unittest.TestCase):
             shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
             index = root / "审稿" / "2026C_证据索引.csv"
             text = index.read_text(encoding="utf-8")
-            index.write_text(text.replace("Q1-02,求解/问题1/结果/数据质量.csv,value,120", "Q1-02,../outside.csv,value,120"), encoding="utf-8")
+            index.write_text(text.replace("Q1-02,求解/问题1/结果/数据质量.csv,records,120", "Q1-02,../outside.csv,records,120"), encoding="utf-8")
             result = check_2026c(root)
         self.assertEqual(result["status"], "FAIL", result)
         self.assertIn("2026c_evidence", result["failed"])

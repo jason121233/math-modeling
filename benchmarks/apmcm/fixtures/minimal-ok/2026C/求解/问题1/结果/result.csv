@@ -1,4 +1,0 @@
-﻿trial_id,segment_id,feature,value
-t01,s01,mfcc_mean,0.31
-t02,s02,duration,0.22
-t03,s03,centroid,0.15

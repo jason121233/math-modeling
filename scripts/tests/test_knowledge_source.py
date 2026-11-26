@@ -31,7 +31,7 @@ F(d)=\exp(-\alpha d)S
 \end{document}
 """
 
-_DERIVATION = "# 自推导\n\n通用方法推导，未外部核验。\n"
+_DERIVATION = "# 自推导\n\n指数衰减采用通用方法推导，未外部核验。\n"
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -120,7 +120,7 @@ class KnowledgeSourceTests(unittest.TestCase):
                         {
                             "key": "generic_a",
                             "type": "formula",
-                            "statement": "指数衰减是通用方法自推导",
+                            "statement": "指数衰减 通用 自推导",
                             "sourceStatus": "generic-self-derived",
                             "derivationRef": "求解/模型推导/问题1_数学推导.md#自推导",
                             "paperRefs": ["eq:a"],
