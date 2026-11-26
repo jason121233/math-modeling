@@ -840,8 +840,8 @@ checkAgentFile(join(PRESETS_DIR, "_common", "agent.cordis.yml"), "presets/_commo
 
 // ------------------------------------------------------- 6. 模型库与索引
 
-// skills/模型库 当前为 M01–M34 连续编号；增删技能时同步这个下限与 CHANGELOG。
-const MODEL_LIBRARY_MIN = 34;
+// skills/模型库 当前为 M01–M40 连续编号；增删技能时同步这个下限与 CHANGELOG。
+const MODEL_LIBRARY_MIN = 40;
 
 const skillsRoot = join(ROOT, "skills");
 const libraryDir = join(skillsRoot, "模型库");

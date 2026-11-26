@@ -71,6 +71,10 @@ Test-Path "$env:USERPROFILE\.dsh\skills\ultramath\SKILL.md"
 | `announceToAgent` | `false` | 是否向 agent 注入一段技能提示（≤120 token）。 |
 | `skillRoot` | `""` | 自定义技能根目录；空表示 `~/.dsh/skills`。 |
 
+## 生态声学专题（APMCM 2026 C）
+
+1.0.0 新增 M35–M40 六篇专题模型库，按四问链路路由：Q1 叫声分型读 M35，Q2 通信距离读 M38，Q3 响应风险读 M36 + M37，Q4 管控策略读 M38 + M05/M14，全链接口与论文规范读 M39，图表与指标读 M40。论文增补片段在 `templates/论文/生态声学_写作模板.tex`。链式题的第一条硬约束是主键与单位一致：Q1 的 `call_type`、Q2 的 `r_max`、Q3 的 `penguin_id` 必须能一一对上；上游缺失或越界时下游直接报错，不做静默删除。
+
 ## 工作流一图流
 
 ```mermaid

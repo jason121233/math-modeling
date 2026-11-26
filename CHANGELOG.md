@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.0 (2026-11-26)
+
+本版把 APMCM 2026 C（非洲企鹅声学通信）所需的生态声学链路并入模型库：音频信号工程、生存/竞争风险、混合效应、传播与策略优化、链式接口与论文规范，共新增 **M35–M40 六篇**；模型库从 34 篇扩到 40 篇，版本升到 1.0.0。
+
+### 新增模型库
+
+- **M35 生态声学信号工程**：librosa 读取/重采样/定长、STFT/梅尔/MFCC、时域/频域特征、谱减/`noisereduce` 降噪、静音与 SNR 筛查、K-Means/层次/DBSCAN 叫声分型、`GroupKFold` 按个体切分、批量并行与 pkl 缓存。
+- **M36 生存分析与竞争风险**：右删失数据结构、Kaplan–Meier、Log-rank、Cox（HR/CI/Schoenfeld）、混合治愈模型、cause-specific 与 Fine–Gray 竞争风险；明确 `lifelines` 不原生支持 Fine–Gray/治愈模型，避免方法名与实现不符。
+- **M37 多层混合效应与可解释性**：随机截距/随机斜率、`MixedLM`、`BinomialBayesMixedGLM`、PyMC 层次模型、ICC/过离散/后验预测诊断、SHAP 与森林图；补个体/环境/实验三类协变量规范。
+- **M38 声学传播与策略优化**：球面扩散 + 吸收、SNR→`r_max`、bootstrap/蒙特卡洛置信区间、保护效果–成本 Pareto、NSGA-II/加权标量化；强调 dB 负 SNR 合法、`α` 单位与距离边界。
+- **M39 链式建模与生态论文规范**：Q1→Q2→Q3→Q4 接口表、全局主键、上游缺失/重复/越界告警、按个体分组防泄露、生物物理边界检查、删失/伦理/策略量化写作规范。
+- **M40 生态声学可视化与指标**：梅尔频谱、KM 曲线、Cox/GLMM 森林图、衰减置信带、Pareto 前沿；AIC/BIC、balanced accuracy、macro F1、C-index、ICC、`r_max` 分位等指标口径。
+
+### 路由与模板
+
+- **feat(SKILL.md)**: §3 增加生态声学索引与 **§3.1 四问路由**（Q1 M35、Q2 M38、Q3 M36+M37、Q4 M38+M05/M14、全链 M39），明确 `call_type`/`r_max`/`penguin_id` 主键与单位一致性；`SKILL.md` 的模型库计数同步为 40 篇（M01–M40）。
+- **feat(template)**: 新增 `templates/论文/生态声学_写作模板.tex`，含生存分析、竞争风险/治愈、GLMM、频谱图注、链式说明、删失说明、局限性与伦理、管理策略量化效益八段模板。
+- **docs(index)**: `触发词索引.md`、`docs/MODEL-LIBRARY.md`、`README.md` 同步新增六篇与四问路由；`validate-package.mjs` 的 `MODEL_LIBRARY_MIN` 提到 40。
+
+### 测试与升级提示
+
+- 回归：`python3 -m unittest discover -s scripts/tests -p 'test_*.py'` **282 tests OK**；`npm test` **48/48 pass**；`npm run check` **58 项 OK / 0 FAIL / 0 SKIP**；`minimal-ok` 夹具 `verify_all` 十项 **all_pass=true**、退出码 0。
+- 本版不改 G1/G3 门禁逻辑，只扩模型库、路由、模板与文档；`package.json`、`package-lock.json`、`dsh.plugin.json`、`values/thresholds.json`、5 个 `preset.yml` 版本统一为 1.0.0。
+- 旧工作区升级后模型库从 34 篇变 40 篇，`validate-package.mjs` 的下限已同步；若下游按“34 篇”硬编码，需要改成读目录或 40。
+
 ## 0.7.6 (2026-11-26)
 
 本版把《论文生成 skill 病根与硬规则》里优先级最高的两道数据闸落地：**G1 数字单一来源**与 **G3 引用闸门**；同时把写作阶段 R1–R7 与 Phase 4 自检 12 问写回 `SKILL.md`，让“写的时候”就守规则，而不是定稿后靠人眼抓。

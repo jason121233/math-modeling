@@ -1,0 +1,133 @@
+% 生态声学 / 回放实验论文增补模板（APMCM 2026 C 适用）
+% 用法：把需要的段落到 5.模型建立与求解、8.模型检验、9.评价与改进。
+% 所有 {{...}} 必须替换为真实数值/单位/文献；替换后删除本段说明。
+% 交叉引用统一 \cref{}；表格用 booktabs；图内不写标题，标题交给 \caption。
+
+\subsection{生存分析：响应时间与右删失}
+本研究以回放开始至首次目标响应的时长作为生存时间 $T$，响应记为事件 $E=1$；
+观察窗口结束仍未响应记为右删失 $E=0$。共纳入 {{N}} 次回放、{{n_event}} 次响应事件，
+中位随访 {{T_med}} s。采用 Kaplan--Meier 估计未响应概率
+$\hat S(t)$，并用 Log-rank 检验比较不同 {{分组变量}} 的响应曲线
+（$\chi^2={{chi2}}$，$p={{p_value}}$）。Cox 比例风险模型给出风险比
+$HR={{HR}}$（95\% CI $[{{HR_lo}},{{HR_hi}}]$），表示在控制
+{{协变量列表}} 后，{{暴露变量}} 每增加 {{单位}} 的瞬时响应风险变化。
+比例风险假设用 Schoenfeld 残差检验（$p={{ph_p}}$）；若不满足，
+改用分层 Cox 或加入时间交互项，而不是直接报告未校正的 HR。
+
+\begin{table}[!htbp]
+  \centering
+  \caption{响应时间的生存分析结果（$n={{N}}$，事件数 $={{n_event}}$）}
+  \label{tab:survival}
+  \begin{tabular}{lccc}
+    \toprule
+    变量 & HR & 95\% CI & $p$ \\
+    \midrule
+    {{变量1}} & {{HR1}} & $[{{lo1}},{{hi1}}]$ & {{p1}} \\
+    {{变量2}} & {{HR2}} & $[{{lo2}},{{hi2}}]$ & {{p2}} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{竞争风险与治愈模型}
+若响应包含互斥终点（鸣叫回应、靠近声源、警戒反应），单事件 KM 会高估
+累积发生率；本文对每个终点拟合 cause-specific Cox，并用 Aalen--Johansen
+估计累积 incidence。严格 Fine--Gray 子分布风险模型用 R \texttt{cmprsk::crr}
+复算，报告各终点的 subdistribution HR 与 95\% CI。混合治愈模型把个体分为
+“易感”和“治愈”两部分，治愈比例 $\pi={{pi}}$（95\% CI $[{{pi_lo}},{{pi_hi}}]$）；
+由于随访窗口仅 {{T_max}} s，$\pi$ 的识别依赖窗口长度，本文把它作为
+情景分析而非确定结论。
+
+\subsection{多层混合效应模型结果}
+同一企鹅的重复回放不独立，本文采用随机截距模型：
+$g(\mathbb{E}[Y_{ij}\mid b_i])=X_{ij}\beta+b_i$，
+$b_i\sim N(0,\sigma_b^2)$，$i$ 为 {{个体/批次}}，$j$ 为重复观测。
+固定效应见表~\ref{tab:glmm}；随机截距方差 $\sigma_b^2={{sigma_b2}}$，
+ICC $={{ICC}}$。二分类响应用 logit 链接，报告 OR 而非原始系数；
+模型诊断包括残差/过离散、随机效应方差与后验预测检验。
+普通 Logistic 回归会低估标准误，不能作为本文主模型。
+
+\begin{table}[!htbp]
+  \centering
+  \caption{混合效应模型的固定效应（OR/$\beta$ 与 95\% CI）}
+  \label{tab:glmm}
+  \begin{tabular}{lccc}
+    \toprule
+    变量 & 估计 & 95\% CI & $p$ \\
+    \midrule
+    {{变量1}} & {{est1}} & $[{{lo1}},{{hi1}}]$ & {{p1}} \\
+    {{变量2}} & {{est2}} & $[{{lo2}},{{hi2}}]$ & {{p2}} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{声学特征与频谱图图注}
+图~\ref{fig:mel} 为单条叫声的梅尔频谱：采样率 {{sr}} Hz，
+窗长 {{n_fft}} 点、帧移 {{hop}} 点、梅尔带数 {{n_mels}}，
+色标为相对功率 dB（参考值为该样本峰值）。图中可见能量集中在
+{{freq_band}} Hz，谐波间隔约 {{harmonic}} Hz；该片段信噪比
+$={{SNR}}$ dB，未作/已作降噪（{{denoise_method}}）。
+图注只写“频谱图”不合格，必须写清采样率、窗长、色标和样本量。
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.82\linewidth]{求解/问题1/图片/梅尔频谱.png}
+  \caption{{{个体/叫声类型}} 的单条叫声梅尔频谱（${{sr}}$ Hz，{{n_fft}} 点窗，
+  {{n_mels}} 个梅尔带；色标为相对功率 dB）。能量集中于 {{freq_band}} Hz，
+  用于说明该叫声类型的频域特征，不代表种群-level 结论。}
+  \label{fig:mel}
+\end{figure}
+
+\subsection{链式模型说明}
+四问不是独立模型：Q1 的叫声分型输出 \texttt{call\_type} 作为 Q2 的距离估计输入；
+Q2 的 \texttt{r\_max} 分布作为 Q3 生存模型的协变量；Q3 的响应风险结果用于 Q4
+的策略优先级。接口统一以 \texttt{audio\_id}、\texttt{penguin\_id}、
+\texttt{trial\_id} 为主键，单位在列名/数据字典中写死。上游缺失、主键重复或
+距离越界时，下游脚本直接报错并停止，不做静默 \texttt{dropna}。
+完整的接口表见附录“链式接口表”，复现命令见 \texttt{求解/运行说明.md}。
+
+\subsection{删失数据说明（必须写）}
+未响应个体不是“缺失”，而是右删失：只知道观察结束时仍未响应。
+本文保留全部 {{N}} 条回放，其中事件 {{n_event}} 条、删失 {{n_cens}} 条；
+删失比例为 {{cens_rate}}\%。若删除删失样本，只对响应者建模，会高估响应率
+并产生幸存者偏差。删失机制假设为“独立删失”（观察结束与响应风险无关）；
+若批次结束时间与个体状态相关，需在敏感性分析中改用不同删失假设。
+
+\subsection{模型局限性与伦理说明}
+本文数据来自 {{地点/年份}} 的野外回放实验，受天气、潮汐、个体识别精度
+和样本量限制，结论不宜外推到其他种群或季节。回放音量与时长控制在
+{{伦理/许可依据}} 允许范围内，未对动物进行捕捉或伤害；
+数据已去除可识别个体的原始坐标，仅保留分析所需的匿名 ID。
+若没有伦理审批/许可编号，不得编造，应写“本研究使用 {{数据提供方}}
+的既有观测数据，遵循其数据使用条款”。
+
+\subsection{管理策略的量化效益}
+第 4 问的方案不能只写“加强管控”。表~\ref{tab:policy} 给出基准/保护优先/
+成本优先三个情景：保护效果用 {{保护指标}}（如可通信面积占比、种群覆盖数）
+度量，成本用 {{成本口径}}（万元/年，含运维）度量；推荐方案的保护增益
+为 {{gain}}，增量成本为 {{cost_inc}}，效益成本比 $BCR={{BCR}}$。
+Pareto 前沿见图~\ref{fig:pareto}，推荐点不是唯一最优点，而是给定预算/
+保护目标下的折中；需同时报告不确定区间与实施约束。
+
+\begin{table}[!htbp]
+  \centering
+  \caption{噪声管控情景的保护效果与成本}
+  \label{tab:policy}
+  \begin{tabular}{lccc}
+    \toprule
+    情景 & 保护指标 & 年成本/万元 & BCR \\
+    \midrule
+    基准 & {{base_p}} & {{base_c}} & -- \\
+    保护优先 & {{prot_p}} & {{prot_c}} & {{bcr1}} \\
+    成本优先 & {{cost_p}} & {{cost_c}} & {{bcr2}} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.78\linewidth]{求解/问题4/图片/Pareto前沿.png}
+  \caption{保护效果--管控成本的 Pareto 前沿：横轴为年成本（万元/年），
+  纵轴为保护指标（{{单位}}），点为候选方案，星号为推荐折中；
+  阴影为蒙特卡洛 95\% 区间。}
+  \label{fig:pareto}
+\end{figure}
