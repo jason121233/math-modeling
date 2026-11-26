@@ -1,0 +1,40 @@
+item,artifact,locator,expected
+Q1-01,论文/论文.tex,text,附件给出叫声音频、个体编号、trial 记录与回放距离
+Q1-02,求解/问题1/结果/数据质量.csv,value,120
+Q1-03,求解/问题1/结果/特征统计.csv,mean,0.31
+Q1-04,求解/问题1/结果/统计检验.csv,p_value,0.003
+Q1-05,求解/问题1/结果/统计检验.csv,p_holm,0.012
+Q1-06,求解/问题1/结果/统计检验.csv,effect_size,0.42
+Q1-07,论文/论文.tex,text,随机森林分类器
+Q1-08,求解/问题1/结果/交叉验证.csv,test_n,24
+Q1-09,求解/问题1/结果/每类指标.csv,recall,0.94
+Q1-10,论文/论文.tex,text,分类概率用于筛选高置信叫声
+Q2-01,求解/方法说明.md,text,Pearson、Spearman 与 Kendall
+Q2-02,求解/方法说明.md,text,权重 0.6、0.3、0.1
+Q2-03,求解/问题1/结果/保真度.csv,call_type,flat
+Q2-04,求解/问题1/结果/衰减拟合.csv,estimate,0.006
+Q2-05,求解/问题1/结果/模型比较.csv,aicc,-12.4
+Q2-06,求解/方法说明.md,text,阈值由 ROC 曲线与专家复核共同确定
+Q2-07,求解/问题1/结果/有效距离.csv,estimate,85
+Q2-08,求解/问题1/结果/Bootstrap诊断.csv,n_boot,1000
+Q2-09,求解/问题1/结果/敏感性.csv,effectiveness_index,0.63
+Q2-10,求解/方法说明.md,text,Urick 传播损失与 SNR 交叉解释
+Q3-01,求解/问题1/结果/配对列联表.csv,count,18
+Q3-02,求解/问题1/结果/配对检验.csv,test,McNemar
+Q3-03,求解/问题1/结果/配对效应.csv,estimate,0.18
+Q3-04,求解/问题1/结果/行为多项模型.csv,probability,0.42
+Q3-05,求解/问题1/结果/计数模型.csv,dispersion,1.8
+Q3-06,求解/问题1/结果/响应强度模型.csv,estimate,0.42
+Q3-07,求解/问题1/结果/生存模型.csv,hazard_ratio,0.72
+Q3-08,求解/问题1/结果/随机效应.csv,sd,0.31
+Q3-09,求解/方法说明.md,text,缺失、无效对照与未响应个体在分析前显式分层
+Q3-10,求解/方法说明.md,text,正文用“关联/提高响应概率”而不是“导致”
+Q4-01,论文/论文.tex,text,E=\frac{N_{\mathrm{eff}}}{N}
+Q4-02,求解/方法说明.md,text,不做无依据的条件独立假设
+Q4-03,求解/问题1/结果/有效距离.csv,ci_high,92
+Q4-04,求解/问题1/结果/通讯有效性.csv,expected_responders,12
+Q4-05,求解/问题1/结果/通讯有效性.csv,scenario,threshold_0.6
+Q4-06,求解/问题1/结果/通讯有效性.csv,scenario,noise_down
+Q4-07,求解/问题1/结果/样本量.csv,n,246
+Q4-08,求解/问题1/结果/建议量化.csv,value,12
+Q4-09,求解/问题1/结果/规则表.csv,rule,no_sd_map

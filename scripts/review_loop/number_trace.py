@@ -23,6 +23,7 @@ from .common import (
     EXIT_FAIL,
     EXIT_INPUT,
     EXIT_OK,
+    EXIT_SKIP,
     collect_tex_files,
     get_threshold,
     load_thresholds,
@@ -113,6 +114,7 @@ class NumberEntry:
     source: str
     file: str
     ordinal: int = 0
+    decimals: int = 0
 
 
 @dataclass
@@ -159,6 +161,26 @@ def _parse_scalar(value: Any) -> float | None:
     if not math.isfinite(number):
         return None
     return number
+
+
+def _decimals_of_value(value: Any) -> int:
+    """注册表原始值的小数位；JSON 的 0.90 会被读成 0.9，此时按 1 位处理。"""
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, int):
+        return 0
+    if isinstance(value, float):
+        if not math.isfinite(value) or value.is_integer():
+            return 0
+    text = str(value).strip().replace("%", "").replace("％", "").replace(",", "").replace("，", "")
+    match = re.fullmatch(r"[-+]?\d+(?:\.(\d+))?(?:[eE][-+]?\d+)?", text)
+    if match:
+        return len(match.group(1) or "")
+    try:
+        decimal = format(abs(float(text)), ".15f").rstrip("0")
+    except (ValueError, TypeError):
+        return 0
+    return len(decimal.split(".")[1]) if "." in decimal else 0
 
 
 def _unit_of(node: dict[str, Any]) -> str:
@@ -210,7 +232,14 @@ def _flatten(
         if number is None:
             return
         key = ".".join(part for part in path if part) or "值"
-        entry = NumberEntry(key=key, value=number, unit="", source="", file=file)
+        entry = NumberEntry(
+            key=key,
+            value=number,
+            unit="",
+            source="",
+            file=file,
+            decimals=_decimals_of_value(node),
+        )
         out.append(entry)
         aliases.setdefault(path[-1] if path else key, []).append(entry)
         return
@@ -237,6 +266,7 @@ def _flatten(
             unit=_unit_of(node),
             source=_source_of(node),
             file=file,
+            decimals=_decimals_of_value(node[value_key]),
         )
         out.append(entry)
         aliases.setdefault(path[-1] if path else key, []).append(entry)
@@ -479,7 +509,12 @@ def _metric_family_near(text: str, anchor: int) -> str | None:
     return min(hits)[1] if hits else None
 
 
-def _matches(entry: NumberEntry, token: NumberToken) -> bool:
+def _match_kind(entry: NumberEntry, token: NumberToken) -> str | None:
+    """返回 exact / rounded；None 表示不匹配。
+
+    ``rounded`` 不是数值不匹配，而是注册值有更高精度、论文只写了更少小数位。
+    1.3.1 起把这种情况升级为 SUSPECT：0.934 写成 0.93 不能再静默 PASS。
+    """
     # 指标名必须对得上：上下文写“召回率 0.93”，注册表只有 accuracy=0.93 时不能算追溯成功。
     context_start = max(0, token.start - _METRIC_CONTEXT_CHARS)
     context_family = _metric_family_near(token.context, token.start - context_start)
@@ -487,9 +522,9 @@ def _matches(entry: NumberEntry, token: NumberToken) -> bool:
     # 正文有明确指标族、注册 key 却是 q1.score 这类中性名时，不能靠“没写错族”
     # 直接放行；要么 key 带指标族，要么该数字只能视为未溯源。
     if context_family and not entry_family:
-        return False
+        return None
     if context_family and entry_family and context_family != entry_family:
-        return False
+        return None
     try:
         # 整数 token 不能靠四舍五入“匹配”一个小数注册值：0 不应匹配 0.064。
         if (
@@ -497,18 +532,25 @@ def _matches(entry: NumberEntry, token: NumberToken) -> bool:
             and abs(entry.value - round(entry.value)) > 1e-9
             and not (token.is_percent and abs(entry.value) < 1.0)
         ):
-            return False
-        if abs(round(entry.value, token.decimals) - round(token.value, token.decimals)) < 1e-9:
-            return True
+            return None
+        candidates: list[tuple[float, int]] = [(entry.value, entry.decimals)]
         if token.is_percent and abs(entry.value) < 1.0:
-            if abs(round(entry.value * 100, token.decimals) - round(token.value, token.decimals)) < 1e-9:
-                return True
+            candidates.append((entry.value * 100.0, entry.decimals))
         if not token.is_percent and entry.unit.strip() in {"%", "％"} and abs(entry.value) >= 1.0:
-            if abs(round(entry.value / 100, token.decimals) - round(token.value, token.decimals)) < 1e-9:
-                return True
+            candidates.append((entry.value / 100.0, entry.decimals))
+        for actual, entry_decimals in candidates:
+            if abs(round(actual, token.decimals) - round(token.value, token.decimals)) >= 1e-9:
+                continue
+            if entry_decimals > token.decimals and token.decimals >= 1 and abs(actual - token.value) > 1e-12:
+                return "rounded"
+            return "exact"
     except (ValueError, OverflowError):
-        return False
-    return False
+        return None
+    return None
+
+
+def _matches(entry: NumberEntry, token: NumberToken) -> bool:
+    return _match_kind(entry, token) is not None
 
 
 def _resolve_placeholder(key: str, registry: Registry) -> bool:
@@ -562,16 +604,35 @@ def check_traceability(
     tokens = _extract_tokens(stripped_text, already_stripped=True)
 
     untraceable: list[dict[str, Any]] = []
+    precision_warnings: list[dict[str, Any]] = []
     for token in tokens:
         if _is_structural(token, stripped_text):
             continue
-        if any(_matches(entry, token) for entry in registry.entries):
+        matched_kinds = [
+            (entry, kind)
+            for entry in registry.entries
+            if (kind := _match_kind(entry, token)) is not None
+        ]
+        if not matched_kinds:
+            untraceable.append(
+                {
+                    "value": token.value,
+                    "percent": token.is_percent,
+                    "decimals": token.decimals,
+                    "context": token.context.strip()[:120],
+                }
+            )
             continue
-        untraceable.append(
+        if any(kind == "exact" for _, kind in matched_kinds):
+            continue
+        entry = matched_kinds[0][0]
+        precision_warnings.append(
             {
                 "value": token.value,
-                "percent": token.is_percent,
-                "decimals": token.decimals,
+                "entry_value": entry.value,
+                "key": entry.key,
+                "token_decimals": token.decimals,
+                "entry_decimals": entry.decimals,
                 "context": token.context.strip()[:120],
             }
         )
@@ -594,9 +655,9 @@ def check_traceability(
     if len(untraceable) > max_untraceable:
         issues.append(f"未溯源数字 {len(untraceable)} 个（上限 {max_untraceable}）")
 
-    status = "FAIL" if issues else "PASS"
+    status = "FAIL" if issues else ("SUSPECT" if precision_warnings else "PASS")
     detail = (
-        f"数字 token={len(tokens)}，未溯源={len(untraceable)}；"
+        f"数字 token={len(tokens)}，未溯源={len(untraceable)}，显示精度降级={len(precision_warnings)}；"
         f"注册键={len({entry.key for entry in registry.entries})}，同键冲突={len(registry.conflicts)}；"
         f"占位={len(placeholders)}，未知={len(unknown_placeholders)}"
     )
@@ -607,6 +668,14 @@ def check_traceability(
         for item in untraceable[:5]:
             samples.append(f"{item['value']:g}（{item['context'] or '无上下文'}）")
         detail += "；样例: " + "; ".join(samples)
+    if precision_warnings:
+        samples = []
+        for item in precision_warnings[:5]:
+            samples.append(
+                f"{item['entry_value']:g}→{item['value']:g}（{item['key']}，"
+                f"{item['entry_decimals']}→{item['token_decimals']} 位）"
+            )
+        detail += "；精度警示: " + "; ".join(samples)
     return {
         "id": "traceability",
         "status": status,
@@ -617,6 +686,7 @@ def check_traceability(
         "key_conflicts": registry.conflicts,
         "placeholders": len(placeholders),
         "unknown_placeholders": unknown_placeholders,
+        "precision_warnings": precision_warnings,
     }
 
 
@@ -642,7 +712,11 @@ def main() -> None:
         print_json({"id": "traceability", "status": "ERROR", "detail": str(error)})
         raise SystemExit(EXIT_INPUT)
     print_json(result)
-    raise SystemExit(EXIT_OK if result["status"] == "PASS" else EXIT_FAIL)
+    if result["status"] == "PASS":
+        raise SystemExit(EXIT_OK)
+    if result["status"] == "SUSPECT":
+        raise SystemExit(EXIT_SKIP)
+    raise SystemExit(EXIT_FAIL)
 
 
 if __name__ == "__main__":

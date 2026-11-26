@@ -26,7 +26,7 @@ v0.7.0 修复要点:
   的签名缓存，无缓存 SKIP，黑名单/B 级无交叉印证/字段不全/签名无效 FAIL。
 
 退出码: 0 全部通过 / 1 存在阻断失败或必备产物缺失 / 2 输入或环境错误 /
-3 有检查项未能验证（缺依赖、规则不适用；必须人工复核，不得并入 0）。
+3 有检查项未能验证（缺依赖、规则不适用、SUSPECT；必须人工复核，不得并入 0）。
 """
 
 from __future__ import annotations
@@ -353,15 +353,138 @@ _TEX_ENV_ERROR_RE = re.compile(
     re.MULTILINE,
 )
 
+_COMPILE_CACHE_SKIP_SUFFIXES = {
+    ".log", ".aux", ".out", ".toc", ".lof", ".lot", ".fls", ".fdb_latexmk",
+    ".synctex.gz", ".xdv", ".pdf", ".bbl", ".blg", ".nav", ".snm", ".vrb",
+}
+_COMPILE_CACHE_TEXT_SUFFIXES = {
+    ".tex", ".cls", ".sty", ".bib", ".bst", ".def", ".cfg", ".clo", ".fd",
+}
 
-def _rebuild_log(paper_dir: Path, scripts_dir: Path, timeout: int = 120) -> tuple[Path | None, str | None]:
-    """在临时输出目录重编两遍；返回 (新日志, 环境级错误说明)。"""
+
+def _compile_cache_root() -> Path | None:
+    """编译缓存目录；``ULTRAMATH_COMPILE_CACHE=0`` 可关闭。"""
+    raw = os.environ.get("ULTRAMATH_COMPILE_CACHE", "").strip()
+    if raw in {"0", "off", "none", "false"}:
+        return None
+    if raw:
+        base = Path(raw).expanduser()
+    else:
+        cache_home = os.environ.get("XDG_CACHE_HOME", "").strip()
+        base = Path(cache_home).expanduser() / "ultramath" / "compile" if cache_home else Path.home() / ".cache" / "ultramath" / "compile"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return base
+
+
+def _digest_file(path: Path, *, content: bool = True) -> str:
+    hasher = hashlib.sha256()
+    try:
+        if content and path.suffix.lower() in _COMPILE_CACHE_TEXT_SUFFIXES:
+            hasher.update(path.read_bytes())
+        else:
+            stat = path.stat()
+            hasher.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode("ascii"))
+    except OSError as error:
+        hasher.update(f"error:{error}".encode("utf-8"))
+    return hasher.hexdigest()
+
+
+def _compile_cache_key(paper_dir: Path, scripts_dir: Path, max_errors: int, runs: int = 2) -> str | None:
+    """源文件闭包 + 模板 + 引擎 + 解析器 + 阈值的 SHA-256。"""
     xelatex = shutil.which("xelatex")
     if not xelatex:
-        return None, "未找到 xelatex"
+        return None
+    hasher = hashlib.sha256()
+    hasher.update(f"xelatex={Path(xelatex).resolve()}\n".encode("utf-8"))
+    try:
+        stat = Path(xelatex).stat()
+        hasher.update(f"engine:{stat.st_size}:{stat.st_mtime_ns}\n".encode("ascii"))
+    except OSError:
+        pass
+    hasher.update(f"texinputs={os.environ.get('TEXINPUTS', '')}\n".encode("utf-8"))
+    hasher.update(f"maxErrors={max_errors}\n".encode("ascii"))
+    hasher.update(f"runs={runs}\n".encode("ascii"))
+    parser = scripts_dir / "check_latex_log.py"
+    if parser.is_file():
+        hasher.update(b"parser:" + _digest_file(parser).encode("ascii") + b"\n")
+    template_dir = scripts_dir.parent / "templates" / "论文"
+    if template_dir.is_dir():
+        for path in sorted(template_dir.rglob("*")):
+            if path.is_file():
+                hasher.update(
+                    f"template:{path.relative_to(template_dir).as_posix()}:{_digest_file(path)}\n".encode("utf-8")
+                )
+    for path in sorted(paper_dir.rglob("*")):
+        if not path.is_file() or path.suffix.lower() in _COMPILE_CACHE_SKIP_SUFFIXES:
+            continue
+        if any(part.startswith(".ultramath") for part in path.parts):
+            continue
+        relative = path.relative_to(paper_dir).as_posix()
+        hasher.update(f"source:{relative}:{_digest_file(path)}\n".encode("utf-8"))
+    return hasher.hexdigest()
+
+
+def _read_compile_cache(key: str) -> Path | None:
+    root = _compile_cache_root()
+    if root is None:
+        return None
+    log_path = root / key / "论文.log"
+    meta_path = root / key / "meta.json"
+    if not log_path.is_file() or not meta_path.is_file():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if meta.get("key") != key or int(meta.get("bytes", -1)) != log_path.stat().st_size:
+            return None
+    except (OSError, ValueError):
+        return None
+    return log_path
+
+
+def _write_compile_cache(key: str, log_path: Path) -> None:
+    root = _compile_cache_root()
+    if root is None:
+        return
+    target = root / key
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        data = log_path.read_bytes()
+        # 并发 self-test / 多进程评审会同时写同一个 key：先写临时文件再原子替换，
+        # 避免 meta.json 指向只写了一半的日志。
+        log_tmp = target / f".论文-{os.getpid()}-{time.time_ns()}.tmp"
+        meta_tmp = target / f".meta-{os.getpid()}-{time.time_ns()}.tmp"
+        log_tmp.write_bytes(data)
+        meta_tmp.write_text(
+            json.dumps({"key": key, "bytes": len(data)}, ensure_ascii=False), encoding="utf-8"
+        )
+        os.replace(log_tmp, target / "论文.log")
+        os.replace(meta_tmp, target / "meta.json")
+    except OSError:
+        pass
+
+
+def _rebuild_log(
+    paper_dir: Path,
+    scripts_dir: Path,
+    timeout: int = 120,
+    max_errors: int = 0,
+    runs: int = 2,
+) -> tuple[Path | None, str | None, bool]:
+    """重编两遍或命中内容哈希缓存；返回 (日志, 环境级错误, 是否缓存命中)。"""
+    xelatex = shutil.which("xelatex")
+    if not xelatex:
+        return None, "未找到 xelatex", False
     tex = paper_dir / "论文.tex"
     if not tex.is_file():
-        return None, "无 论文.tex"
+        return None, "无 论文.tex", False
+    key = _compile_cache_key(paper_dir, scripts_dir, max_errors, runs)
+    if key:
+        cached = _read_compile_cache(key)
+        if cached is not None:
+            return cached, None, True
     temp_dir = Path(tempfile.mkdtemp(prefix="ultramath-tex-"))
     started = time.time()
     env = os.environ.copy()
@@ -378,7 +501,7 @@ def _rebuild_log(paper_dir: Path, scripts_dir: Path, timeout: int = 120) -> tupl
         str(temp_dir),
         "./" + tex.name,
     ]
-    for _ in range(2):
+    for _ in range(max(1, runs)):
         try:
             result = subprocess.run(
                 command,
@@ -389,9 +512,9 @@ def _rebuild_log(paper_dir: Path, scripts_dir: Path, timeout: int = 120) -> tupl
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired:
-            return None, f"编译超时（>{timeout}s）"
+            return None, f"编译超时（>{timeout}s）", False
         except OSError as error:
-            return None, f"无法执行 xelatex: {error}"
+            return None, f"无法执行 xelatex: {error}", False
     missfont = paper_dir / "missfont.log"
     if missfont.is_file() and missfont.stat().st_mtime >= started:
         try:
@@ -401,14 +524,16 @@ def _rebuild_log(paper_dir: Path, scripts_dir: Path, timeout: int = 120) -> tupl
     log_path = temp_dir / "论文.log"
     if not log_path.is_file():
         tail = (result.stderr or result.stdout or "").strip().splitlines()[-1:] or [""]
-        return None, f"未生成日志: {tail[0][:160]}"
+        return None, f"未生成日志: {tail[0][:160]}", False
     try:
         log_text = read_text(log_path)
     except OSError as error:
-        return None, f"日志不可读: {error}"
+        return None, f"日志不可读: {error}", False
     if _TEX_ENV_ERROR_RE.search(log_text):
-        return log_path, "TeX 环境缺模板/宏包/字体，未完成重编"
-    return log_path, None
+        return log_path, "TeX 环境缺模板/宏包/字体，未完成重编", False
+    if key:
+        _write_compile_cache(key, log_path)
+    return log_path, None, False
 
 
 def check_compile(
@@ -421,10 +546,13 @@ def check_compile(
     log_path = paper_dir / "论文.log"
     if tex_files:
         newest = max(path.stat().st_mtime for path in tex_files)
-        rebuilt_log, env_error = _rebuild_log(
+        max_errors = int(get_threshold(thresholds, "compile", "maxErrorLines", 0))
+        rebuilt_log, env_error, cache_hit = _rebuild_log(
             paper_dir,
             scripts_dir,
             int(get_threshold(thresholds, "compile", "maxSeconds", 120)),
+            max_errors,
+            int(get_threshold(thresholds, "compile", "runs", 2)),
         )
         if rebuilt_log is not None and env_error is None:
             result = _compile_log_payload(rebuilt_log, scripts_dir, thresholds)
@@ -432,7 +560,9 @@ def check_compile(
             if pdf_path.is_file() and pdf_path.stat().st_mtime + 1.0 < newest:
                 result["status"] = "FAIL"
                 result["detail"] = "论文.pdf 早于 .tex 源文件，未同步更新；" + result["detail"]
-            result["detail"] = "已重编两遍；" + result["detail"]
+            result["detail"] = ("已命中编译缓存；" if cache_hit else "已重编两遍；") + result["detail"]
+            if cache_hit:
+                result["compile_cache_hit"] = True
             return result
         if env_error and "未找到 xelatex" in env_error:
             if not log_path.is_file():
@@ -744,6 +874,32 @@ def _restore_modes(modes: dict[Path, int]) -> None:
             pass
 
 
+def _shadow_env() -> dict[str, str]:
+    """影子运行环境：不注入可被脚本用于“认出测试环境”的标志。
+
+    P1-4：旧实现写 ``MPLBACKEND=Agg``，脚本只要看到这个变量就知道自己在
+    影子副本里，可以走一条只在门禁中生效的假输出分支。这里从用户环境出发，
+    删掉评测器自己可能带入的变量；绘图后端由脚本自己负责（无显示器时
+    matplotlib 默认会选 Agg，或脚本显式 ``matplotlib.use("Agg")``）。
+    """
+    env = os.environ.copy()
+    for key in (
+        "MPLBACKEND",
+        "MPLCONFIGDIR",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONNOUSERSITE",
+        "PYTEST_CURRENT_TEST",
+        "COVERAGE_PROCESS_START",
+    ):
+        env.pop(key, None)
+    for key in list(env):
+        if key.startswith("ULTRAMATH_"):
+            env.pop(key, None)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    return env
+
+
 def _run_shadow_scripts(workspace: Path, scripts: list[Path], timeout: int) -> tuple[list[str], list[str], list[str]]:
     """把工作区复制到临时目录，逐脚本运行并比对 结果/图片 产物。
 
@@ -770,12 +926,7 @@ def _run_shadow_scripts(workspace: Path, scripts: list[Path], timeout: int) -> t
         ]
         run_issues: list[str] = []
         run_skips: list[str] = []
-        env = os.environ.copy()
-        env.update({
-            "MPLBACKEND": "Agg",
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONNOUSERSITE": "1",
-        })
+        env = _shadow_env()
         for script in scripts:
             rel = script.relative_to(workspace)
             shadow_script = shadow / rel
@@ -1328,21 +1479,43 @@ def _paper_numbers(text: str) -> list[tuple[float, int, bool]]:
     return found
 
 
+def _value_decimals(value: float) -> int:
+    """冻结值的小数位；0.934 为 3，0.93 为 2。"""
+    if value != value or value in (float("inf"), float("-inf")):
+        return 0
+    if value.is_integer():
+        return 0
+    text = format(abs(value), ".15f").rstrip("0")
+    return len(text.split(".")[1]) if "." in text else 0
+
+
+def _number_match_kind(
+    value: float, paper_numbers: list[tuple[float, int, bool]]
+) -> tuple[str, float, int] | None:
+    """返回 (exact/rounded, 论文值, 论文小数位)；rounded 表示精度降级。"""
+    for literal, decimals, is_percent in paper_numbers:
+        try:
+            candidates = [(value, _value_decimals(value))]
+            if is_percent and abs(value) < 1.0:
+                candidates.append((value * 100.0, _value_decimals(value)))
+            for actual, entry_decimals in candidates:
+                if abs(round(actual, decimals) - round(literal, decimals)) >= 1e-9:
+                    continue
+                if entry_decimals > decimals and decimals >= 1 and abs(actual - literal) > 1e-12:
+                    return ("rounded", literal, decimals)
+                return ("exact", literal, decimals)
+        except (ValueError, OverflowError):
+            continue
+    return None
+
+
 def _number_matches(value: float, paper_numbers: list[tuple[float, int, bool]]) -> bool:
     """冻结值是否在论文中出现（按论文数字的小数位四舍五入比较）。
 
     另接受"冻结存分数、论文印百分数"的写法：冻结 0.8575 对应论文 ``85.75\\%``
     （仅当论文字面量带 % 号，避免 0.5 被任意一个 50 冒充）。
     """
-    for literal, decimals, is_percent in paper_numbers:
-        try:
-            if abs(round(value, decimals) - round(literal, decimals)) < 1e-9:
-                return True
-            if is_percent and abs(value) < 1.0 and abs(round(value * 100, decimals) - round(literal, decimals)) < 1e-9:
-                return True
-        except (ValueError, OverflowError):
-            continue
-    return False
+    return _number_match_kind(value, paper_numbers) is not None
 
 
 def check_numbers(
@@ -1380,15 +1553,43 @@ def check_numbers(
     # 只读 论文.tex 会让"照模板分章写"的论文数字全部不可见，直接判 FAIL。
     paper_text = "\n".join(read_text(path) for path in collect_tex_files(paper_dir))
     literals = _paper_numbers(paper_text)
-    missing = [value for value in unique_values if not _number_matches(value, literals)]
+    missing: list[float] = []
+    precision: list[dict[str, Any]] = []
+    for value in unique_values:
+        kind = _number_match_kind(value, literals)
+        if kind is None:
+            missing.append(value)
+        elif kind[0] == "rounded":
+            precision.append(
+                {
+                    "value": value,
+                    "literal": kind[1],
+                    "paper_decimals": kind[2],
+                    "registry_decimals": _value_decimals(value),
+                }
+            )
     maximum = int(get_threshold(thresholds, "numbers", "maxMismatch", 0))
-    status = "PASS" if len(missing) <= maximum else "FAIL"
+    if len(missing) > maximum:
+        status = "FAIL"
+    elif precision:
+        status = "SUSPECT"
+    else:
+        status = "PASS"
     detail = f"注册值 {len(unique_values)} 个,论文缺失 {len(missing)} 个(上限 {maximum})"
     if missing:
         detail += ";缺: " + ", ".join(f"{value:g}" for value in missing[:5])
         if len(missing) > 5:
             detail += f" …(+{len(missing) - 5})"
-    return {"id": "numbers", "status": status, "detail": detail}
+    if precision:
+        detail += "；显示精度降级 " + str(len(precision)) + " 个（如 " + ", ".join(
+            f"{item['value']:g}→{item['literal']:g}" for item in precision[:3]
+        ) + "），须人工确认四舍五入策略"
+    return {
+        "id": "numbers",
+        "status": status,
+        "detail": detail,
+        "precision_warnings": precision,
+    }
 
 
 def summarize_checks(
@@ -1427,6 +1628,7 @@ def summarize_checks(
     missing: list[str] = []
     unverified: list[str] = []
     warns: list[str] = []
+    suspects: list[str] = []
     blocking: list[str] = []
     downgraded: list[str] = []
     executed_pass = False
@@ -1453,6 +1655,8 @@ def summarize_checks(
                 missing.append(check_id)
         elif status in _FAILED_STATUSES:
             failed.append(check_id)
+        elif status == "SUSPECT":
+            suspects.append(check_id)
         elif status == "WARN":
             warns.append(check_id)
         elif status == "PASS" and is_blocking:
@@ -1461,12 +1665,13 @@ def summarize_checks(
 
     return {
         "checks": result_checks,
-        "all_pass": not failed and executed_pass and not unverified and not missing and not downgraded,
+        "all_pass": not failed and executed_pass and not unverified and not missing and not downgraded and not suspects,
         "failed": failed,
         "skipped": skipped,
         "skipped_count": len(skipped),
         "missing": sorted(missing),
         "unverified": sorted(unverified),
+        "suspects": sorted(suspects),
         "warns": warns,
         "blocking_checks": blocking,
         "soft": sorted(soft_set),
@@ -1587,7 +1792,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "可用 --allow-missing 显式豁免。\n"
             "SKIP（产物在但缺依赖或规则不适用，没真正验证）计入 skipped/unverified，不算通过。\n"
             "检查脚本缺失/崩溃/输出不可解析记 ERROR，算失败。\n"
-            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 有检查项未能验证（缺依赖、规则不适用）。"
+            "退出码: 0 通过 / 1 不通过 / 2 输入或环境错误 / 3 有检查项未能验证（缺依赖、规则不适用、SUSPECT）。"
         ),
     )
     parser.add_argument("problem", help="赛题工作区,如 2026A")
@@ -1630,16 +1835,17 @@ def _build_parser() -> argparse.ArgumentParser:
 def exit_code_for(report: dict[str, Any]) -> int:
     """把 verify_all 报告映射为退出码（engine verify 等调用方复用同一口径）。
 
-    0 通过 / 3 有检查项未能验证（无失败、无缺失，但存在 unverified 或 soft 降级）/ 1 其余不通过。
+    0 通过 / 3 有检查项未能验证（无失败、无缺失，但存在 unverified、soft 降级或
+    SUSPECT）/ 1 其余不通过。
     """
     if report.get("all_pass"):
         return EXIT_OK
     if (
         not report.get("failed")
         and not report.get("missing")
-        and (report.get("unverified") or report.get("downgraded"))
+        and (report.get("unverified") or report.get("downgraded") or report.get("suspects"))
     ):
-        # 产物在、依赖缺或 soft 降级：没真正验证过，按"跳过"退出，绝不冒充通过
+        # 产物在、依赖缺/soft 降级/精度降级：没真正验证过，按"跳过"退出，绝不冒充通过
         return EXIT_SKIP
     return EXIT_FAIL
 

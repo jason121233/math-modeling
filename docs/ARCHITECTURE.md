@@ -1,6 +1,6 @@
 # 架构
 
-本文描述 dsh-ultramath 1.3.0 的运行时结构：**声明式装载**（预设）与**运行时落盘**（技能）两条链路，以及 Phase 0–4 的产物数据流与评审闭环。
+本文描述 dsh-ultramath 1.3.1 的运行时结构：**声明式装载**（预设）与**运行时落盘**（技能）两条链路，以及 Phase 0–4 的产物数据流与评审闭环。
 
 ## 总览
 
@@ -134,7 +134,7 @@ Phase 0 读题 ──► Phase 0.5 框架 ──[门禁1]──► Phase 1 推�
 
 - 每个阶段的状态与交接写在 `求解/进度.md`（frontmatter `phase/status/current` + 6 行阶段表）。
 - Phase 2.5 由主控派 subagent 执行，验算员**禁止读取**推导文件，只拿结果与冻结数字，避免同源错误；报告写到 `求解/verifier-report.md`，`gates.py verifier` 机器判定（`分歧率：x%`，SUSPECT 档必须有仲裁结论）。
-- Phase 3 编译门禁由 `verify_all.py` 在临时输出目录重编 `论文.tex` 两遍，再用 `check_latex_log.py` 判定 `!` 错误行；无 `xelatex` 时旧日志早于源文件判 FAIL、否则 SKIP。图表与文风分别用 `check_figures.py`、`check_ai_taste.py`。交付前 `verify_all.py` 十一项一次跑完：编译 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 知识来源 / 引用 / 跨位置一致性；2026C 另加 `domain_2026c` 领域门（内含 `2026c_chain` 跨表链式校验，共 12 项）。
+- Phase 3 编译门禁由 `verify_all.py` 在临时输出目录重编 `论文.tex` 两遍，再用 `check_latex_log.py` 判定 `!` 错误行；1.3.1 起按内容哈希缓存日志（源文件/模板/引擎/阈值变化必重编，`ULTRAMATH_COMPILE_CACHE=0` 可关闭），无 `xelatex` 时旧日志早于源文件判 FAIL、否则 SKIP。图表与文风分别用 `check_figures.py`、`check_ai_taste.py`。交付前 `verify_all.py` 十一项一次跑完：编译 / 代码 / 格式与交叉引用 / 占位残留 / 图表 / AI 味 / 注册值覆盖 / 数字回溯 / 知识来源 / 引用 / 跨位置一致性；2026C 另加 `domain_2026c` 领域门（内含 `2026c_chain` 跨表链式校验，共 12 项）。
 - Phase 4 用 `scripts/review_loop/` 的确定性引擎与 9 条阻断项；评分与阈值来自 `values/thresholds.json`（3 席、awardScore 85、floor 70、席间分差 20 触发复核）。`blind_review.py` 机器判定：任一席有阻断项或任一席 <70 即不通过，任一席 ≥85 且该席无单维 <70 为国一档；重评只进 `recheck_dimensions`，不改写判定。
 
 **评审闭环（`scripts/review_loop/`）**——Phase 4 的"提出 → 裁决 → 修复 → 复验 → 收敛"全部落成可重放的账本：

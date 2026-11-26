@@ -193,7 +193,7 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 | A 级增补 | M42 | M35、M36、M38 | Urick 对照、frailty/AFT、音节级 DTW、SHAP/森林图/PDP |
 | 呈现与稳健性 | M40 | M22、M31；M41 | 期刊级图表、双类稳健性、情景表；M43 已转为 Q4 主模型，不再单列 B 级 |
 
-**链式硬约束**：Q1 的 `call_type` 必须与 Q2/Q3 使用的是同一套编码；Q2 的 `F(d)`、三档阈值和 `d_q` 进入 Q3/Q4 前必须过范围校验；Q3 的配对 `trial_id` 与 `penguin_id` 必须与 Q1 原始编号一致。分组键按数据结构选：Q1 分类按个体（每只 1 段则分层 CV），Q2 按距离/回放条件，Q3 按 trial 配对，Q4 按情景/区域；不能每问都套 `penguin_id`。附件只有特征表时走 CSV 分支，不强行 `librosa.load`；`f02` 这类 95%+ 结构性缺失列标 `not-applicable`，不插补。上游缺失/主键重复/单位不一致时，下游脚本直接报错，不做静默 `dropna`。论文模板复制 `$SKILL_ROOT/templates/论文/生态声学_写作模板.tex`，英文稿用 `$SKILL_ROOT/templates/论文/APMCM_English.tex`；交稿前复制 `$SKILL_ROOT/templates/审稿/2026C_交付清单.md` 并逐项勾选 39 项；高分增补段复制 `生态声学_高分增补.tex`。冲刺层：M41 的 S 级审计未闭环不交稿；M42 的 A 级只在数据条件满足时启用，做不到就降级，禁止在论文里写没跑过的方法。
+**链式硬约束**：Q1 的 `call_type` 必须与 Q2/Q3 使用的是同一套编码；Q2 的 `F(d)`、三档阈值和 `d_q` 进入 Q3/Q4 前必须过范围校验；Q3 的配对 `trial_id` 与 `penguin_id` 必须与 Q1 原始编号一致。分组键按数据结构选：Q1 分类按个体（每只 1 段则分层 CV），Q2 按距离/回放条件，Q3 按 trial 配对，Q4 按情景/区域；不能每问都套 `penguin_id`。附件只有特征表时走 CSV 分支，不强行 `librosa.load`；`f02` 这类 95%+ 结构性缺失列标 `not-applicable`，不插补。上游缺失/主键重复/单位不一致时，下游脚本直接报错，不做静默 `dropna`。论文模板复制 `$SKILL_ROOT/templates/论文/生态声学_写作模板.tex`，英文稿用 `$SKILL_ROOT/templates/论文/APMCM_English.tex`；交稿前复制 `$SKILL_ROOT/templates/审稿/2026C_交付清单.md` 并逐项勾选 39 项；同时填写 `$SKILL_ROOT/templates/审稿/2026C_证据索引.csv`，把每个 ID 锚到真实 CSV 列/JSON 键/正文语句，领域门会实际回查，不再只认清单关键词。高分增补段复制 `生态声学_高分增补.tex`。冲刺层：M41 的 S 级审计未闭环不交稿；M42 的 A 级只在数据条件满足时启用，做不到就降级，禁止在论文里写没跑过的方法。
 
 加载纪律：只读命中的篇目全文；跨领域时先定主线再取细节；引用数值前先确认出处（`求解/冻结数字.json`）。
 
@@ -238,7 +238,7 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 
 环境阻断时先报"缺什么 + 已采用的降级方案 + 影响"，其余情况自行判断继续。
 
-## 7. 代码实现层：Python 标准化计算工具包（v1.2.0 新增，v1.3.0 沿用）
+## 7. 代码实现层：Python 标准化计算工具包（v1.2.0 新增，v1.3.1 沿用）
 
 > 本层是增量追加的**代码实现层**，位置在原有模型方法论（§3 模型库索引与各篇 M01–M43）之后；原有章节、模型编号、五阶段门禁与审稿逻辑一字未改。
 >
@@ -298,6 +298,10 @@ PuLP 4.x 不再随包提供 CBC：连续型 LP 会自动回退 `scipy.optimize.l
 | 2026C | `fit_decay_curve(distance, fidelity)` | 距离-保真度 → 指数衰减参数/残差/AICc |
 | 2026C | `effectiveness_index(p_response, p_attend, density, radius)` | 四组同长数组 → 通讯有效性指数 |
 | 2026C | `sample_size_proportion(p, margin=0.05, confidence=0.95)` | 比例/边界 → 样本量 |
+| 1.3.1 | `multinomial_logit(data, response_col, predictor_cols)` | 多类响应 + 数值预测列 → MNLogit 参数/ p 值/AIC/预测概率 |
+| 1.3.1 | `dirichlet_multinomial(counts)` | trial × 行为计数 → alpha/过度分散/loglik/AIC |
+| 1.3.1 | `glmm_binomial(data, response_col, fixed_effects, random_effects)` | 0/1 响应 + 固定/随机效应列 → 变分 Bayes 二项 GLMM 参数/后验 SD |
+| 1.3.1 | `aft_survival(data, duration_col, event_col, covariates=None)` | 时长 + 删失 + 协变量 → Weibull AFT 参数/time ratio/hazard ratio/C-index |
 | 保存 | `save_excel(results, path)` | 多个 DataFrame → 多 Sheet Excel |
 
 ### 7.4 调用示例（完整代码见 `example_usage.py`）

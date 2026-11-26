@@ -59,7 +59,117 @@ write_csv(
 write_csv(
     "通讯有效性.csv",
     ["scenario", "effectiveness_index", "communication_radius", "expected_responders"],
-    [["base", 0.63, 85, 12], ["threshold_0.6", 0.55, 70, 9], ["noise_down", 0.71, 110, 16]],
+    [
+        ["base", 0.63, 85, 12],
+        ["threshold_0.6", 0.55, 70, 9],
+        ["threshold_0.7", 0.48, 62, 7],
+        ["noise_down", 0.71, 110, 16],
+        ["noise_up", 0.52, 68, 8],
+    ],
+)
+write_csv(
+    "数据质量.csv",
+    ["metric", "value", "detail"],
+    [["records", 120, "总记录数"], ["classes", 3, "类别数"], ["missing_rate", 0.02, "缺失比例"], ["duplicate_id", 0, "重复主键数"]],
+)
+write_csv(
+    "特征统计.csv",
+    ["call_type", "feature", "mean", "sd", "median"],
+    [["flat", "mfcc_mean", 0.31, 0.05, 0.30], ["mod", "mfcc_mean", 0.27, 0.04, 0.26], ["tv", "mfcc_mean", 0.35, 0.06, 0.34]],
+)
+write_csv(
+    "统计检验.csv",
+    ["test", "feature", "group_a", "group_b", "statistic", "p_value", "p_holm", "effect_size", "n"],
+    [
+        ["Kruskal-Wallis", "mfcc_mean", "flat", "mod", 11.2, 0.003, 0.003, 0.42, 40],
+        ["Dunn-Holm", "mfcc_mean", "flat", "mod", 2.4, 0.016, 0.012, 0.42, 40],
+        ["Dunn-Holm", "mfcc_mean", "flat", "tv", 1.9, 0.058, 0.058, 0.21, 40],
+    ],
+)
+write_csv(
+    "交叉验证.csv",
+    ["fold", "train_n", "test_n", "train_groups", "test_groups"],
+    [[fold, 96, 24, 4, 1] for fold in range(1, 6)],
+)
+write_csv(
+    "每类指标.csv",
+    ["label", "precision", "recall", "f1"],
+    [["flat", 0.92, 0.94, 0.93], ["mod", 0.88, 0.86, 0.87], ["tv", 0.90, 0.92, 0.91]],
+)
+write_csv(
+    "衰减拟合.csv",
+    ["parameter", "estimate", "std_error"],
+    [["a", 0.98, 0.02], ["b", 0.006, 0.001], ["c", 0.02, 0.01], ["residual_rmse", 0.012, 0.002]],
+)
+write_csv(
+    "模型比较.csv",
+    ["model", "aicc", "loocv"],
+    [["exponential", -12.4, 0.018], ["logistic", -8.1, 0.026]],
+)
+write_csv(
+    "有效距离.csv",
+    ["metric", "estimate", "ci_low", "ci_high"],
+    [["d_q", 85, 78, 92]],
+)
+write_csv(
+    "Bootstrap诊断.csv",
+    ["n_boot", "fail_rate", "converged"],
+    [[1000, 0.02, True]],
+)
+write_csv(
+    "敏感性.csv",
+    ["scenario", "weight", "curve", "noise", "effectiveness_index"],
+    [["base", 0.60, "exponential", "base", 0.63], ["weight_down", 0.50, "exponential", "base", 0.61], ["noise_up", 0.60, "logistic", "high", 0.52]],
+)
+write_csv(
+    "配对列联表.csv",
+    ["exposure", "response", "count"],
+    [["playback", "yes", 18], ["playback", "no", 4], ["control", "yes", 6], ["control", "no", 16]],
+)
+write_csv(
+    "配对效应.csv",
+    ["effect", "estimate", "ci_low", "ci_high"],
+    [["risk_diff", 0.18, 0.06, 0.30], ["odds_ratio", 1.8, 1.2, 2.7]],
+)
+write_csv(
+    "行为多项模型.csv",
+    ["behavior", "count", "probability", "alpha"],
+    [["head_up", 18, 0.42, 0.8], ["call", 9, 0.21, 0.5], ["approach", 16, 0.37, 0.7]],
+)
+write_csv(
+    "计数模型.csv",
+    ["model", "dispersion", "alpha", "aic"],
+    [["negative_binomial", 1.8, 0.12, 142.3]],
+)
+write_csv(
+    "响应强度模型.csv",
+    ["term", "estimate", "std_error", "ci_low", "ci_high"],
+    [["intercept", -0.31, 0.12, -0.55, -0.07], ["playback", 0.42, 0.15, 0.12, 0.72]],
+)
+write_csv(
+    "生存模型.csv",
+    ["term", "hazard_ratio", "ci_low", "ci_high", "distribution"],
+    [["playback", 0.72, 0.55, 0.94, "weibull_aft"]],
+)
+write_csv(
+    "随机效应.csv",
+    ["group", "effect", "sd"],
+    [["trial_id", "random_intercept", 0.31], ["penguin_id", "random_intercept", 0.18]],
+)
+write_csv(
+    "样本量.csv",
+    ["method", "n", "assumption"],
+    [["proportion", 246, "p=0.5, margin=0.05"], ["mcnemar", 90, "b+c discordant pairs"]],
+)
+write_csv(
+    "建议量化.csv",
+    ["recommendation", "metric", "value"],
+    [["playback_radius", "R", 12], ["habitat_protection", "N_eff", 4]],
+)
+write_csv(
+    "规则表.csv",
+    ["rule", "value", "note"],
+    [["no_sd_map", 1, "无空间数据时降级为规则表"]],
 )
 write_csv(
     "result.csv",

@@ -1,6 +1,6 @@
 # 2026C 专用可选依赖；不装不影响 58 项基线，只影响对应高级计算。
 librosa>=0.10
-lifelines>=0.29
+lifelines>=0.29             # Kaplan-Meier / CoxPH 等；Weibull AFT 已由 standard_toolkit 内置 scipy 实现，不再依赖本包
 dtw-python>=1.5
 shap>=0.44
 pymc>=5.0

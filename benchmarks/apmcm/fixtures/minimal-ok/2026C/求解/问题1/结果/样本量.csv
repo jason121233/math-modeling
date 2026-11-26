@@ -1,0 +1,3 @@
+﻿method,n,assumption
+proportion,246,"p=0.5, margin=0.05"
+mcnemar,90,b+c discordant pairs

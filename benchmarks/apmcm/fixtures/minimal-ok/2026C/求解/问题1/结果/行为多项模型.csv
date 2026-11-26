@@ -1,0 +1,4 @@
+﻿behavior,count,probability,alpha
+head_up,18,0.42,0.8
+call,9,0.21,0.5
+approach,16,0.37,0.7

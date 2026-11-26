@@ -8,6 +8,7 @@ import sys
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -96,7 +97,10 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class KnowledgeSourceTests(unittest.TestCase):
-    def _check(self, workspace: Path, thresholds: dict, submission: str = "2026-11-26"):
+    def _check(self, workspace: Path, thresholds: dict, submission: str | None = None):
+        # 抓取时间由本机时钟生成；提交日期必须跟着今天走，否则跨零点会误判“未来抓取”。
+        if submission is None:
+            submission = date.today().isoformat()
         return check_knowledge_source(
             workspace,
             workspace / "论文",

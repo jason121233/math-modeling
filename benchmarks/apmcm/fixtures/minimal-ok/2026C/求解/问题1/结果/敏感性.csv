@@ -1,0 +1,4 @@
+﻿scenario,weight,curve,noise,effectiveness_index
+base,0.6,exponential,base,0.63
+weight_down,0.5,exponential,base,0.61
+noise_up,0.6,logistic,high,0.52

@@ -168,6 +168,23 @@ class NumberTraceTests(unittest.TestCase):
             result = self._check(tmp, _paper("占比 12.3\\%。"), {"占比": 0.123})
         self.assertEqual(result["status"], "PASS", result)
 
+    def test_display_precision_loss_is_suspect(self) -> None:
+        """0.934 写成 0.93 是显示精度降级，不能静默 PASS。"""
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper("目标值 0.93。"), {"目标值": 0.934})
+        self.assertEqual(result["status"], "SUSPECT", result)
+        self.assertGreaterEqual(len(result["precision_warnings"]), 1)
+        warning = result["precision_warnings"][0]
+        self.assertAlmostEqual(warning["entry_value"], 0.934)
+        self.assertEqual(warning["entry_decimals"], 3)
+        self.assertEqual(warning["token_decimals"], 2)
+
+    def test_display_precision_exact_value_still_passes(self) -> None:
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper("目标值 0.934。"), {"目标值": 0.934})
+        self.assertEqual(result["status"], "PASS", result)
+        self.assertEqual(result["precision_warnings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""亚太赛 C 题 Python 标准化计算工具包（v1.3.0；2026C 专用函数为 1.2.2 增补）。
+"""亚太赛 C 题 Python 标准化计算工具包（v1.3.1；2026C 专用函数为 1.2.2 增补）。
 
 设计原则
 --------
@@ -8,6 +8,13 @@
    statsmodels / pulp / openpyxl，不引入清单外第三方库。
 3. 每个函数都写清输入形状、输出含义；失败时抛 ValueError，不返回沉默的假值。
 4. 论文、表格、图注只能引用运行后保存的 CSV / Excel / PNG / JSON，不手抄数值。
+
+1.3.1 增补
+----------
+- ``multinomial_logit``：多项 logit 一键拟合；
+- ``dirichlet_multinomial``：Dirichlet-多项的浓度参数/过度分散拟合；
+- ``glmm_binomial``：二项 GLMM（statsmodels 变分 Bayes 随机截距）；
+- ``aft_survival``：Weibull AFT 生存模型（内置 scipy MLE，不依赖 lifelines）。
 
 用法
 ----
@@ -72,6 +79,10 @@ __all__ = [
     "fit_decay_curve",
     "effectiveness_index",
     "sample_size_proportion",
+    "multinomial_logit",
+    "dirichlet_multinomial",
+    "glmm_binomial",
+    "aft_survival",
     "demo",
 ]
 
@@ -1049,6 +1060,335 @@ def sample_size_proportion(p: float, margin: float = 0.05, confidence: float = 0
         raise ValueError("p 必须在 (0,1)，margin 必须为正")
     z = norm.ppf(1 - (1 - confidence) / 2)
     return int(np.ceil(z ** 2 * p * (1 - p) / margin ** 2))
+
+
+def multinomial_logit(
+    data: pd.DataFrame,
+    response_col: str,
+    predictor_cols: Sequence[str],
+    *,
+    add_constant: bool = True,
+    maxiter: int = 200,
+) -> dict:
+    """多项 logit（MNLogit）一键拟合。
+
+    参数
+    ----
+    data : DataFrame，含响应列与预测列。
+    response_col : 响应列名，可为字符串/整数标签；至少 2 类。
+    predictor_cols : 预测列名列表（数值列；类别列请先自行 one-hot）。
+    add_constant : 是否自动加截距（默认 True）。
+    maxiter : 优化迭代上限。
+
+    返回
+    ----
+    dict: labels / params / pvalues / aic / llf / predicted / summary / result。
+    预测表列名为原始响应标签，行索引与 data 对齐。
+    """
+    from statsmodels.discrete.discrete_model import MNLogit
+
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError("data 必须是 pandas.DataFrame")
+    if response_col not in data.columns:
+        raise ValueError(f"响应列不存在: {response_col}")
+    missing = [col for col in predictor_cols if col not in data.columns]
+    if missing:
+        raise ValueError("预测列不存在: " + ", ".join(missing))
+    clean = data[[response_col, *predictor_cols]].dropna().copy()
+    if clean.empty:
+        raise ValueError("去掉缺失后没有样本")
+    y, labels = pd.factorize(clean[response_col], sort=True)
+    if len(labels) < 2:
+        raise ValueError("响应至少需要 2 类")
+    X = clean[list(predictor_cols)].astype(float)
+    if add_constant and "const" not in X.columns:
+        import statsmodels.api as sm
+
+        X = sm.add_constant(X, has_constant="add")
+    if not np.all(np.isfinite(X.to_numpy(dtype=float))):
+        raise ValueError("预测列含 NaN/Inf，请先清洗")
+    model = MNLogit(y, X.to_numpy(dtype=float))
+    result = model.fit(disp=False, maxiter=maxiter, method="newton")
+    param_names = list(model.exog_names or X.columns)
+    params = result.params
+    if np.ndim(params) == 2:
+        params_frame = pd.DataFrame(params, index=param_names, columns=list(labels)[1:])
+        pvalues_frame = pd.DataFrame(result.pvalues, index=param_names, columns=list(labels)[1:])
+    else:
+        params_frame = pd.DataFrame({"estimate": np.asarray(params)}, index=param_names)
+        pvalues_frame = pd.DataFrame({"p_value": np.asarray(result.pvalues)}, index=param_names)
+    predicted = result.predict(X.to_numpy(dtype=float))
+    predicted_frame = pd.DataFrame(predicted, index=clean.index, columns=list(labels))
+    return {
+        "model": "multinomial_logit",
+        "labels": [str(label) for label in labels],
+        "params": params_frame,
+        "pvalues": pvalues_frame,
+        "aic": float(result.aic),
+        "llf": float(result.llf),
+        "predicted": predicted_frame,
+        "summary": result.summary().as_text(),
+        "result": result,
+    }
+
+
+def dirichlet_multinomial(
+    counts: pd.DataFrame | Sequence[Sequence[float]],
+    *,
+    maxiter: int = 500,
+    tol: float = 1e-8,
+) -> dict:
+    """Dirichlet-多项拟合（无协变量的浓度参数 alpha）。
+
+    适用：多行为计数（抬头/鸣叫/靠近）存在个体过度分散，普通多项 logit
+    会低估方差。输入 counts 的每一行是一个 trial/个体的 K 类计数。
+
+    返回 alpha（K 维）、alpha0、overdispersion=1/(1+alpha0)、loglik、aic、
+    predicted_probabilities 与 observed_proportions。需要协变量时先用
+    ``multinomial_logit`` 拟合比例，再用本函数估计残余过度分散。
+    """
+    from scipy.optimize import minimize
+    from scipy.special import gammaln
+
+    frame = counts if isinstance(counts, pd.DataFrame) else pd.DataFrame(counts)
+    array = frame.to_numpy(dtype=float)
+    if array.ndim != 2 or array.shape[0] < 2 or array.shape[1] < 2:
+        raise ValueError("counts 必须是至少 2 行 × 2 类的二维计数表")
+    if not np.all(np.isfinite(array)) or np.any(array < 0):
+        raise ValueError("counts 必须是非负有限数")
+    totals = array.sum(axis=1)
+    if np.any(totals <= 0):
+        raise ValueError("每行计数之和必须大于 0")
+    proportions = array / totals[:, None]
+    mean_prop = proportions.mean(axis=0)
+    alpha0_start = max(1.0, float(totals.mean()) * 0.5)
+    alpha_start = np.maximum(mean_prop * alpha0_start, 1e-6)
+
+    def negative_loglik(theta: np.ndarray) -> float:
+        alpha = np.exp(np.clip(theta, -12.0, 12.0))
+        alpha_total = float(alpha.sum())
+        value = float(gammaln(alpha_total) - gammaln(alpha_total + totals).sum())
+        value += float((gammaln(alpha[None, :] + array) - gammaln(alpha)[None, :]).sum())
+        return -value
+
+    result = minimize(
+        negative_loglik,
+        np.log(alpha_start),
+        method="L-BFGS-B",
+        options={"maxiter": maxiter, "ftol": tol},
+    )
+    if not result.success and not np.isfinite(result.fun):
+        raise RuntimeError(f"Dirichlet-多项拟合失败: {result.message}")
+    alpha = np.exp(np.clip(result.x, -12.0, 12.0))
+    alpha_total = float(alpha.sum())
+    loglik = float(-result.fun)
+    k = alpha.size
+    aic = float(-2.0 * loglik + 2.0 * k)
+    predicted = np.tile(alpha / alpha_total, (array.shape[0], 1))
+    return {
+        "model": "dirichlet_multinomial",
+        "alpha": alpha.tolist(),
+        "alpha0": alpha_total,
+        "overdispersion": float(1.0 / (1.0 + alpha_total)),
+        "loglik": loglik,
+        "aic": aic,
+        "predicted_probabilities": pd.DataFrame(predicted, index=frame.index),
+        "observed_proportions": pd.DataFrame(proportions, index=frame.index),
+        "converged": bool(result.success),
+        "message": str(result.message),
+    }
+
+
+def glmm_binomial(
+    data: pd.DataFrame,
+    response_col: str,
+    fixed_effects: Sequence[str],
+    random_effects: Sequence[str],
+    *,
+    maxiter: int = 200,
+) -> dict:
+    """二项 GLMM（随机截距）一键拟合。
+
+    采用 statsmodels ``BinomialBayesMixedGLM`` 的变分 Bayes 近似：
+    ``response ~ fixed``，每个 random 列一个 ``0 + C(group)`` 随机截距。
+    响应必须是 0/1；固定效应为数值列，类别列请先 one-hot。
+    """
+    from statsmodels.genmod.bayes_mixed_glm import BinomialBayesMixedGLM
+
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError("data 必须是 pandas.DataFrame")
+    if response_col not in data.columns:
+        raise ValueError(f"响应列不存在: {response_col}")
+    fixed = list(fixed_effects)
+    random = list(random_effects)
+    missing = [col for col in [*fixed, *random] if col not in data.columns]
+    if missing:
+        raise ValueError("效应列不存在: " + ", ".join(missing))
+    if not fixed and not random:
+        raise ValueError("至少需要一个固定或随机效应")
+    clean = data[[response_col, *fixed, *random]].dropna().copy()
+    response = pd.to_numeric(clean[response_col], errors="coerce")
+    if response.isna().any() or not set(response.unique()).issubset({0, 1, 0.0, 1.0}):
+        raise ValueError("response_col 必须是 0/1")
+    clean[response_col] = response.astype(int)
+    fixed_formula = " + ".join(fixed) if fixed else "1"
+    formula = f"{response_col} ~ {fixed_formula}"
+    vc_formula = {group: f"0 + C({group})" for group in random}
+    model = BinomialBayesMixedGLM.from_formula(formula, vc_formula, clean)
+    result = model.fit_vb(fit_method="BFGS", minim_opts={"maxiter": maxiter})
+    names = list(getattr(model, "exog_names", []) or [])
+    vc_names = list(getattr(model, "vc_names", []) or [])
+    expected = len(result.params)
+    if len(names) + len(vc_names) + 1 == expected:
+        names = names + vc_names + [f"sd({random[-1]})" if random else "sd"]
+    elif len(names) < expected:
+        names = names + [f"param{i}" for i in range(len(names), expected)]
+    # BinomialBayesMixedGLM 的 cov_params 返回每个参数的后验方差（Series），
+    # 不是协方差矩阵；开方后作为 posterior_sd，避免把一维方差当二维矩阵。
+    variance = np.asarray(result.cov_params(), dtype=float).reshape(-1)
+    standard_errors = np.sqrt(np.clip(variance, 0.0, None))
+    params = pd.DataFrame(
+        {
+            "estimate": np.asarray(result.params, dtype=float),
+            "posterior_sd": standard_errors[: expected],
+        },
+        index=names[:expected],
+    )
+    return {
+        "model": "glmm_binomial",
+        "params": params,
+        "summary": result.summary().as_text(),
+        "loglik": getattr(result, "llf", None),
+        "converged": True,
+        "result": result,
+    }
+
+
+def _aft_concordance(time_values: np.ndarray, event_values: np.ndarray, risk: np.ndarray) -> float:
+    """简化 concordance：事件 i 早于 j 时 risk_i > risk_j 记一致。"""
+    concordant = 0
+    comparable = 0
+    n = len(time_values)
+    for i in range(n):
+        if not event_values[i]:
+            continue
+        for j in range(n):
+            if i == j or time_values[i] >= time_values[j]:
+                continue
+            comparable += 1
+            if risk[i] > risk[j]:
+                concordant += 1
+            elif risk[i] == risk[j]:
+                concordant += 0.5
+    return float(concordant / comparable) if comparable else float("nan")
+
+
+def aft_survival(
+    data: pd.DataFrame,
+    duration_col: str,
+    event_col: str,
+    covariates: Sequence[str] | None = None,
+    *,
+    distribution: str = "weibull",
+    maxiter: int = 500,
+) -> dict:
+    """Weibull AFT 生存模型（内置 scipy MLE，不依赖 lifelines）。
+
+    ``log T = mu + X beta + sigma W``，W 为极值分布；event=0 为右删失。
+    返回 params（含 time_ratio=exp(beta)、hazard_ratio=exp(-beta/sigma)）、
+    sigma/shape/scale、loglik、aic、concordance_index 与 converged。
+    """
+    from scipy.optimize import minimize
+    from scipy.special import gammaln
+
+    if distribution.lower() not in {"weibull", "weibull_aft"}:
+        raise ValueError("当前内置 AFT 只支持 distribution='weibull'")
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError("data 必须是 pandas.DataFrame")
+    if duration_col not in data.columns or event_col not in data.columns:
+        raise ValueError("duration_col/event_col 不在 data 中")
+    covariate_cols = list(covariates) if covariates is not None else [
+        col for col in data.columns if col not in {duration_col, event_col} and pd.api.types.is_numeric_dtype(data[col])
+    ]
+    missing = [col for col in covariate_cols if col not in data.columns]
+    if missing:
+        raise ValueError("协变量不存在: " + ", ".join(missing))
+    clean = data[[duration_col, event_col, *covariate_cols]].dropna().copy()
+    duration = pd.to_numeric(clean[duration_col], errors="coerce").to_numpy(dtype=float)
+    event = pd.to_numeric(clean[event_col], errors="coerce").to_numpy(dtype=float)
+    if np.any(~np.isfinite(duration)) or np.any(duration <= 0):
+        raise ValueError("duration 必须为正有限数")
+    if not set(np.unique(event)).issubset({0.0, 1.0}):
+        raise ValueError("event 必须是 0/1（0=删失，1=事件）")
+    X = clean[covariate_cols].astype(float).to_numpy() if covariate_cols else np.empty((len(clean), 0))
+    X = np.column_stack([np.ones(len(clean)), X])
+    y = np.log(duration)
+
+    def unpack(theta: np.ndarray) -> tuple[np.ndarray, float]:
+        return theta[:-1], float(np.exp(np.clip(theta[-1], -6.0, 3.0)))
+
+    def negative_loglik(theta: np.ndarray) -> float:
+        beta, sigma = unpack(theta)
+        eta = np.clip(X @ beta, -30.0, 30.0)
+        log_scale = eta
+        shape = 1.0 / sigma
+        log_t = y
+        z = np.exp(np.clip(shape * (log_t - log_scale), -50.0, 50.0))
+        loglik = np.where(
+            event > 0,
+            np.log(shape) - log_scale + (shape - 1.0) * (log_t - log_scale) - z,
+            -z,
+        )
+        return float(-np.sum(loglik))
+
+    start = np.zeros(X.shape[1] + 1)
+    start[-1] = np.log(1.0)
+    result = minimize(
+        negative_loglik,
+        start,
+        method="L-BFGS-B",
+        options={"maxiter": maxiter},
+    )
+    if not np.isfinite(result.fun):
+        raise RuntimeError(f"AFT 拟合失败: {result.message}")
+    beta, sigma = unpack(result.x)
+    eta = np.clip(X @ beta, -30.0, 30.0)
+    scale = np.exp(eta)
+    shape = 1.0 / sigma
+    loglik = float(-result.fun)
+    k = X.shape[1] + 1
+    aic = float(-2.0 * loglik + 2.0 * k)
+    term_names = ["Intercept", *covariate_cols]
+    params = pd.DataFrame(
+        {
+            "estimate": beta,
+            "time_ratio": np.exp(beta),
+            "hazard_ratio": np.exp(-beta / sigma),
+        },
+        index=term_names,
+    )
+    # 数值 Hessian 的逆对角线给近似标准误；失败时置 NaN，不伪造精度。
+    try:
+        from scipy.optimize._numdiff import approx_derivative
+
+        hessian = approx_derivative(lambda theta: approx_derivative(negative_loglik, theta), result.x)
+        covariance = np.linalg.pinv(hessian)
+        params["std_error"] = np.sqrt(np.clip(np.diag(covariance)[: len(beta)], 0.0, None))
+    except Exception:
+        params["std_error"] = np.nan
+    risk = -eta
+    return {
+        "model": "weibull_aft",
+        "params": params,
+        "sigma": float(sigma),
+        "shape": float(shape),
+        "scale": scale.tolist(),
+        "loglik": loglik,
+        "aic": aic,
+        "concordance_index": _aft_concordance(duration, event, risk),
+        "converged": bool(result.success),
+        "message": str(result.message),
+    }
 
 
 def demo(output_dir: str = "toolkit_demo_output") -> dict:

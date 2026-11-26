@@ -5,9 +5,12 @@
 Q4 没有有效性指数”的领域假绿。检查范围：
 
 - ``求解/**/结果/*.csv`` 的表头 + 至少一行数据 + 关键列非空/数值列；
-- ``审稿/2026C_交付清单.md`` 的 39 个固定 ID 逐项勾选（忽略代码块/注释）。
+- ``审稿/2026C_交付清单.md`` 的 39 个固定 ID 逐项勾选（忽略代码块/注释）；
+- ``审稿/2026C_证据索引.csv`` 把 39 个 ID 逐项锚到真实产物/字段/值，
+  门禁实际回查 CSV 单元格、JSON 键值或正文语句，而不是只认清单里的关键词。
 
-不判断模型数值是否正确，但零行 CSV、空值列、代码块里的假勾选不能通过。
+不判断模型数值是否正确，但零行 CSV、空值列、代码块里的假勾选、指向不存在
+文件的“证据”不能通过。
 
 用法::
 
@@ -289,6 +292,224 @@ def _checklist(workspace: Path) -> tuple[list[str], list[str], list[str], Path |
     return [], list(CHECKLIST_IDS), [], None
 
 
+_EVIDENCE_FILE = "审稿/2026C_证据索引.csv"
+_EVIDENCE_HEADER = ("item", "artifact", "locator", "expected")
+
+
+def _inside_workspace(workspace: Path, artifact: str) -> Path | None:
+    """拒绝绝对路径、``..`` 和越界符号链接。"""
+    raw = artifact.strip().replace("\\", "/")
+    if not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+        return None
+    candidate = (workspace / raw).resolve()
+    try:
+        candidate.relative_to(workspace.resolve())
+    except ValueError:
+        return None
+    return candidate if candidate.is_file() else None
+
+
+def _expected_number(text: str) -> float | None:
+    raw = text.strip().replace(",", "").replace("，", "")
+    if raw.endswith("%") or raw.endswith("％"):
+        raw = raw[:-1].strip()
+        try:
+            return float(raw) / 100.0
+        except ValueError:
+            return None
+    try:
+        number = float(raw)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _close(actual: float, expected: float) -> bool:
+    return abs(actual - expected) <= max(1e-9, 1e-6 * max(abs(actual), abs(expected), 1.0))
+
+
+def _csv_evidence(path: Path, locator: str, expected: str) -> tuple[bool, str]:
+    table = _load_table(path)
+    if table is None:
+        return False, "CSV 不可解析"
+    index = _column(table, (locator,))
+    if index is None:
+        return False, f"找不到列 {locator}"
+    values = [row[index].strip() for row in table.rows if index < len(row) and row[index].strip()]
+    if not values:
+        return False, f"列 {locator} 无非空值"
+    if not expected.strip():
+        return True, f"列 {locator} 有 {len(values)} 个非空值"
+    expected_number = _expected_number(expected)
+    if expected_number is not None:
+        numbers = [number for value in values if (number := _as_float(value)) is not None]
+        if any(_close(number, expected_number) for number in numbers):
+            return True, f"列 {locator} 命中 {expected}"
+        return False, f"列 {locator} 未命中数值 {expected}"
+    wanted = _norm(expected)
+    if any(wanted in _norm(value) for value in values):
+        return True, f"列 {locator} 命中文本 {expected}"
+    return False, f"列 {locator} 未命中文本 {expected}"
+
+
+def _json_evidence(path: Path, locator: str, expected: str) -> tuple[bool, str]:
+    import json
+
+    try:
+        payload = json.loads(read_text(path))
+    except (OSError, ValueError) as error:
+        return False, f"JSON 不可解析: {error}"
+    current = payload
+    for part in locator.split("."):
+        if isinstance(current, list):
+            try:
+                current = current[int(part)]
+                continue
+            except (ValueError, IndexError):
+                return False, f"JSON 路径不存在: {locator}"
+        if not isinstance(current, dict) or part not in current:
+            return False, f"JSON 路径不存在: {locator}"
+        current = current[part]
+    if isinstance(current, (dict, list)):
+        return (bool(current), f"JSON 路径 {locator} 不是标量")
+    if not expected.strip():
+        return (current is not None and str(current).strip() != "", f"JSON 路径 {locator} 存在")
+    expected_number = _expected_number(expected)
+    actual_number = _parse_scalar_for_evidence(current)
+    if expected_number is not None and actual_number is not None:
+        return (_close(actual_number, expected_number), f"JSON {locator}={current}")
+    return (_norm(expected) in _norm(str(current)), f"JSON {locator}={current}")
+
+
+def _parse_scalar_for_evidence(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(float(value)) else None
+    return None
+
+
+def _text_evidence(path: Path, expected: str) -> tuple[bool, str]:
+    if not expected.strip():
+        return False, "文本证据必须给 expected 语句"
+    text = _norm(read_text(path))
+    wanted = _norm(expected)
+    return (wanted in text, f"正文命中 {expected}" if wanted in text else f"正文未命中 {expected}")
+
+
+def _evidence_value(path: Path, locator: str, expected: str) -> tuple[bool, str]:
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        return _csv_evidence(path, locator, expected)
+    if suffix == ".json":
+        return _json_evidence(path, locator, expected)
+    if suffix in {".md", ".tex", ".txt", ".py", ".r", ".m"}:
+        return _text_evidence(path, expected)
+    if not expected.strip():
+        return True, "产物存在"
+    return False, f"{suffix or '无扩展名'} 不支持 expected 校验"
+
+
+def _checklist_evidence(workspace: Path) -> dict[str, Any]:
+    """39 项证据索引：每个 ID 必须锚到真实产物，并回查 locator/expected。"""
+    path = workspace / _EVIDENCE_FILE
+    if not path.is_file():
+        return {
+            "status": "FAIL",
+            "detail": f"缺 {_EVIDENCE_FILE}（39 项证据索引）",
+            "checked": 0,
+            "missing": list(CHECKLIST_IDS),
+            "strong": 0,
+            "text": 0,
+            "issues": [],
+        }
+    table = _load_table(path)
+    if table is None:
+        return {
+            "status": "FAIL",
+            "detail": f"{_EVIDENCE_FILE} 不可解析",
+            "checked": 0,
+            "missing": list(CHECKLIST_IDS),
+            "strong": 0,
+            "text": 0,
+            "issues": ["CSV 不可解析"],
+        }
+    normalized_header = [_norm(cell) for cell in table.header]
+    missing_header = [name for name in _EVIDENCE_HEADER if _norm(name) not in normalized_header]
+    if missing_header:
+        return {
+            "status": "FAIL",
+            "detail": f"{_EVIDENCE_FILE} 缺表头: " + ", ".join(missing_header),
+            "checked": 0,
+            "missing": list(CHECKLIST_IDS),
+            "strong": 0,
+            "text": 0,
+            "issues": [],
+        }
+    indexes = {name: normalized_header.index(_norm(name)) for name in _EVIDENCE_HEADER}
+    rows_by_item: dict[str, list[list[str]]] = {}
+    issues: list[str] = []
+    for row in table.rows:
+        if not any(cell.strip() for cell in row):
+            continue
+        values = {
+            name: row[index].strip() if index < len(row) else ""
+            for name, index in indexes.items()
+        }
+        item = values["item"].upper()
+        if item not in CHECKLIST_IDS:
+            issues.append(f"未知 ID: {values['item'] or '空'}")
+            continue
+        rows_by_item.setdefault(item, []).append([values["artifact"], values["locator"], values["expected"]])
+
+    missing: list[str] = []
+    strong = 0
+    text = 0
+    valid = 0
+    for item in CHECKLIST_IDS:
+        rows = rows_by_item.get(item, [])
+        if not rows:
+            missing.append(item)
+            continue
+        if len(rows) > 1:
+            issues.append(f"{item} 证据行重复 {len(rows)} 行")
+            continue
+        artifact, locator, expected = rows[0]
+        if not artifact:
+            issues.append(f"{item} artifact 为空")
+            continue
+        resolved = _inside_workspace(workspace, artifact)
+        if resolved is None:
+            issues.append(f"{item} 产物不存在或越界: {artifact}")
+            continue
+        ok, reason = _evidence_value(resolved, locator, expected)
+        if not ok:
+            issues.append(f"{item} {reason}（{artifact}）")
+            continue
+        valid += 1
+        if resolved.suffix.lower() in {".csv", ".json"}:
+            strong += 1
+        else:
+            text += 1
+    checked = valid
+    status = "PASS" if checked == len(CHECKLIST_IDS) and not issues else "FAIL"
+    detail = f"证据索引 {checked}/39 项可回查（CSV/JSON 强锚点 {strong}，正文锚点 {text}）"
+    if missing:
+        detail += "；缺: " + ", ".join(missing[:8])
+    if issues:
+        detail += "；问题: " + "；".join(issues[:6])
+    return {
+        "status": status,
+        "detail": detail,
+        "checked": checked,
+        "missing": missing,
+        "strong": strong,
+        "text": text,
+        "issues": issues[:12],
+    }
+
+
+
 
 
 def check_2026c(workspace: Path) -> dict[str, Any]:
@@ -395,7 +616,16 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
         }
     )
 
-    q3_pair = _find(tables, [("pvalue", "p值"), ("test", "检验", "配对")])
+    q3_pair = next(
+        (
+            table
+            for table in tables
+            if _has(table.header, [("pvalue", "p值"), ("test", "检验", "配对")])
+            and table.rows
+            and _marker_in_header_or_method(table, _MCNEMAR_MARKERS)
+        ),
+        None,
+    )
     q3_model = _find(
         tables,
         [("response", "响应", "behavior", "行为"), _TRIAL_MARKERS],
@@ -490,6 +720,15 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
             }
         )
 
+    evidence = _checklist_evidence(workspace)
+    checks.append(
+        {
+            "id": "2026c_evidence",
+            "status": evidence["status"],
+            "detail": evidence["detail"],
+        }
+    )
+
     failed = [item["id"] for item in checks if item["status"] == "FAIL"]
     if table_errors:
         failed.append("csv_decode")
@@ -507,6 +746,10 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
         "table_errors": table_errors,
         "checklist_checked": len(checked_ids),
         "checklist_missing": missing_ids,
+        "evidence_checked": evidence["checked"],
+        "evidence_missing": evidence["missing"],
+        "evidence_strong": evidence["strong"],
+        "evidence_text": evidence["text"],
     }
 
 

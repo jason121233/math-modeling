@@ -1,0 +1,5 @@
+﻿metric,value,detail
+records,120,总记录数
+classes,3,类别数
+missing_rate,0.02,缺失比例
+duplicate_id,0,重复主键数

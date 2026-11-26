@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402
@@ -141,6 +144,19 @@ class SummarizeSemanticsTests(unittest.TestCase):
         self.assertEqual(report["unverified"], ["figures"])
         self.assertEqual(report["failed"], [])
 
+    def test_suspect_is_not_pass(self) -> None:
+        """显示精度降级是 SUSPECT：必须进 suspects，不能 all_pass。"""
+        report = verify_all.summarize_checks(
+            [
+                {"id": "compile", "status": "PASS", "detail": "ok"},
+                {"id": "numbers", "status": "SUSPECT", "detail": "0.934→0.93"},
+            ]
+        )
+        self.assertFalse(report["all_pass"])
+        self.assertEqual(report["suspects"], ["numbers"])
+        self.assertNotIn("numbers", report["failed"])
+        self.assertEqual(verify_all.exit_code_for(report), 3)
+
     def test_all_na_is_not_pass(self) -> None:
         """全部 N/A 说明该有结果却没有 → 不能算通过。"""
         report = verify_all.summarize_checks(
@@ -188,6 +204,96 @@ class SummarizeSemanticsTests(unittest.TestCase):
         self.assertEqual(report["downgraded"], ["compile"])
         self.assertEqual(report["soft_reason"], "本机无 TeX")
         self.assertEqual(report["blocking_checks"], ["code"])
+
+
+class CompileCacheTests(unittest.TestCase):
+    """1.3.1：编译缓存必须按内容失效，不能把旧日志洗成新编译。"""
+
+    def _paper(self, tmp: Path, body: str) -> Path:
+        paper = tmp / "论文"
+        paper.mkdir()
+        (paper / "论文.tex").write_text(body, encoding="utf-8")
+        return paper
+
+    @unittest.skipUnless(shutil.which("xelatex"), "本机无 xelatex")
+    def test_compile_cache_key_changes_when_source_changes(self) -> None:
+        with support.temp_dir() as tmp:
+            paper = self._paper(Path(tmp), "A")
+            key_a = verify_all._compile_cache_key(paper, support.SCRIPTS_DIR, 0)
+            (paper / "论文.tex").write_text("B", encoding="utf-8")
+            key_b = verify_all._compile_cache_key(paper, support.SCRIPTS_DIR, 0)
+        self.assertIsNotNone(key_a)
+        self.assertNotEqual(key_a, key_b)
+
+    def test_compile_cache_round_trip_and_missing_entry(self) -> None:
+        with support.temp_dir() as tmp:
+            cache = Path(tmp) / "cache"
+            log = Path(tmp) / "论文.log"
+            log.write_text("clean log\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"ULTRAMATH_COMPILE_CACHE": str(cache)}):
+                self.assertIsNone(verify_all._read_compile_cache("missing"))
+                verify_all._write_compile_cache("key1", log)
+                cached = verify_all._read_compile_cache("key1")
+                self.assertIsNotNone(cached)
+                self.assertEqual(cached.read_text(encoding="utf-8"), "clean log\n")
+
+
+class ShadowEnvironmentTests(unittest.TestCase):
+    """P1-4：影子运行不能靠 MPLBACKEND 等变量被脚本识别。"""
+
+    def test_shadow_env_drops_harness_markers(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "MPLBACKEND": "Agg",
+                "MPLCONFIGDIR": "/tmp/mpl",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PYTHONNOUSERSITE": "1",
+                "PYTEST_CURRENT_TEST": "test",
+                "ULTRAMATH_SECRET": "1",
+            },
+        ):
+            env = verify_all._shadow_env()
+        for key in (
+            "MPLBACKEND",
+            "MPLCONFIGDIR",
+            "PYTHONDONTWRITEBYTECODE",
+            "PYTHONNOUSERSITE",
+            "PYTEST_CURRENT_TEST",
+            "ULTRAMATH_SECRET",
+        ):
+            self.assertNotIn(key, env)
+        self.assertEqual(env["PYTHONIOENCODING"], "utf-8")
+        self.assertEqual(env["PYTHONUTF8"], "1")
+
+
+class NumberPrecisionTests(unittest.TestCase):
+    """1.3.1：numbers 门也要把显示精度降级标成 SUSPECT。"""
+
+    def test_rounded_literal_is_suspect(self) -> None:
+        with support.temp_dir() as tmp:
+            root = Path(tmp)
+            paper = root / "论文"
+            paper.mkdir()
+            (paper / "论文.tex").write_text("目标值 0.93。\n", encoding="utf-8")
+            frozen = root / "求解" / "问题1" / "结果" / "冻结数字.json"
+            frozen.parent.mkdir(parents=True)
+            frozen.write_text('{"目标值": 0.934}\n', encoding="utf-8")
+            result = verify_all.check_numbers(root, paper)
+        self.assertEqual(result["status"], "SUSPECT", result)
+        self.assertEqual(len(result["precision_warnings"]), 1)
+
+    def test_exact_literal_passes(self) -> None:
+        with support.temp_dir() as tmp:
+            root = Path(tmp)
+            paper = root / "论文"
+            paper.mkdir()
+            (paper / "论文.tex").write_text("目标值 0.934。\n", encoding="utf-8")
+            frozen = root / "求解" / "问题1" / "结果" / "冻结数字.json"
+            frozen.parent.mkdir(parents=True)
+            frozen.write_text('{"目标值": 0.934}\n', encoding="utf-8")
+            result = verify_all.check_numbers(root, paper)
+        self.assertEqual(result["status"], "PASS", result)
 
 
 class CompileCheckerTests(unittest.TestCase):

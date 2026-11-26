@@ -1,0 +1,4 @@
+﻿test,feature,group_a,group_b,statistic,p_value,p_holm,effect_size,n
+Kruskal-Wallis,mfcc_mean,flat,mod,11.2,0.003,0.003,0.42,40
+Dunn-Holm,mfcc_mean,flat,mod,2.4,0.016,0.012,0.42,40
+Dunn-Holm,mfcc_mean,flat,tv,1.9,0.058,0.058,0.21,40

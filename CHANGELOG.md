@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.3.1 (2026-11-26)
+
+本版只收敛 1.3.0 的五类残余风险，版本升 1.3.1；不新增模型库、不改 M01–M43 编号、不改五阶段流程，也不改变 1.3.0 的知识来源门语义。
+
+### 39 项清单证据索引
+
+- `check_2026c` 新增 `2026c_evidence`：`审稿/2026C_证据索引.csv` 为每个 `Qx-xx` 指定 `artifact / locator / expected`。
+- 门禁实际回查产物：CSV 按列名核对单元格数值/文本，JSON 按路径核对键值，Markdown/TeX/Python 核对正文语句；路径越界、文件不存在、列/键不存在、expected 不符均 FAIL。
+- 新增 `templates/审稿/2026C_证据索引.csv` 39 行模板；`templates/审稿/2026C_交付清单.md` 与 `SKILL.md` 同步要求提交证据索引。
+- 2026C 合规夹具补齐 20 张审计表与 `求解/方法说明.md`，证据索引 39/39 可回查（28 个 CSV/JSON 强锚点 + 11 个正文锚点）。
+
+### 统计工具包
+
+- `standard_toolkit.py` 新增 `multinomial_logit`、`dirichlet_multinomial`、`glmm_binomial`、`aft_survival` 四个一键函数，版本标 1.3.1。
+- AFT 使用内置 scipy Weibull MLE，不再要求 `lifelines`；GLMM 使用 statsmodels `BinomialBayesMixedGLM` 变分 Bayes 随机截距；多项使用 `MNLogit`；Dirichlet-多项拟合浓度参数与过度分散。
+- 新增 `scripts/tests/test_standard_toolkit_advanced.py` 8 项测试。
+
+### 影子运行环境
+
+- `verify_all._shadow_env()` 不再注入 `MPLBACKEND=Agg`、`MPLCONFIGDIR`、`PYTHONDONTWRITEBYTECODE`、`PYTHONNOUSERSITE`、`PYTEST_CURRENT_TEST`、`COVERAGE_PROCESS_START` 与 `ULTRAMATH_*`，避免脚本识别门禁环境后走假输出分支。
+- 绘图后端由脚本自己负责；无显示器时 matplotlib 默认选 Agg。
+
+### 显示精度 SUSPECT
+
+- `number_trace` 与 `numbers` 门把“注册值精度更高、论文只写更少小数位”判为 `SUSPECT`，例如 `0.934→0.93`；整数位显示（`6.2→6`、`0.071→7%`）不作为精度降级。
+- `verify_all.summarize_checks` 新增 `suspects`，SUSPECT 不计入 `all_pass`，退出码 3，提示人工确认四舍五入策略。
+- `0.934→0.934`、`0.93→0.93` 仍 PASS；只有末位截断/四舍五入降精度才 SUSPECT。
+
+### 编译缓存
+
+- `check_compile` 增加内容哈希缓存：键覆盖 `论文.tex` 及 `\input` 闭包、模板目录、`xelatex` 路径/大小/mtime、`TEXINPUTS`、`check_latex_log.py` 内容与 `maxErrorLines`。
+- 缓存命中不绕过 PDF 新鲜度检查；源文件内容变化、模板/解析器/阈值/引擎变化都会重编；`ULTRAMATH_COMPILE_CACHE=0` 可关闭。
+- 首次冷启动仍需重编两遍；重复 self-test、全量测试与同一论文的评审循环直接复用日志。
+- 本机实测：2026C 单套冷跑 81.4 秒 → 缓存命中 2.7 秒；bench 两套夹具冷跑 161.2 秒 → 缓存命中 5.7 秒。
+
+### 回归
+
+- `npm run check`、`npm test`、Python 全量测试、2026C/2023B 门禁与 bench 结果见交付报告；默认基线仍为 2026C 合规 100.0 / 缺陷 23.8。
+
 ## 1.3.0 (2026-11-26)
 
 本版按《ultramath-知识权威化改造提示词.md》补“知识本身真实性与出处”层，版本升 1.3.0。不新增模型库、不改 M01–M43 编号、不改五阶段流程。

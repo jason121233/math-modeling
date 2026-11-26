@@ -80,6 +80,51 @@ class Check2026CTests(unittest.TestCase):
         self.assertEqual(result["status"], "FAIL", result)
         self.assertIn("2026c_q3", result["failed"])
 
+    def test_missing_evidence_index_fails(self) -> None:
+        """39 项只勾清单、没有证据索引 → 领域门不能过。"""
+        import tempfile
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "2026C"
+            shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
+            (root / "审稿" / "2026C_证据索引.csv").unlink()
+            result = check_2026c(root)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("2026c_evidence", result["failed"])
+        evidence = next(item for item in result["checks"] if item["id"] == "2026c_evidence")
+        self.assertIn("缺 审稿/2026C_证据索引.csv", evidence["detail"])
+
+    def test_evidence_value_mismatch_fails(self) -> None:
+        """证据指向真实 CSV，但 expected 与单元格不符 → 不能过。"""
+        import tempfile
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "2026C"
+            shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
+            index = root / "审稿" / "2026C_证据索引.csv"
+            text = index.read_text(encoding="utf-8")
+            index.write_text(text.replace("Q1-02,求解/问题1/结果/数据质量.csv,value,120", "Q1-02,求解/问题1/结果/数据质量.csv,value,121"), encoding="utf-8")
+            result = check_2026c(root)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("2026c_evidence", result["failed"])
+
+    def test_evidence_path_traversal_fails(self) -> None:
+        """证据路径不能逃出工作区。"""
+        import tempfile
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "2026C"
+            shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
+            index = root / "审稿" / "2026C_证据索引.csv"
+            text = index.read_text(encoding="utf-8")
+            index.write_text(text.replace("Q1-02,求解/问题1/结果/数据质量.csv,value,120", "Q1-02,../outside.csv,value,120"), encoding="utf-8")
+            result = check_2026c(root)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("2026c_evidence", result["failed"])
+
 
 if __name__ == "__main__":
     unittest.main()
