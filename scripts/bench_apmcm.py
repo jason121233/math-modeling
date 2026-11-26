@@ -30,9 +30,9 @@
    数值一致性维度复用，``consistency`` 自 0.7.3 起只在 verify_all 里阻断、不重复计分，
    以免同一问题扣两次、基线漂移。
 
-退出码：0 评测完成（分数高低不影响退出码）；1 自检断言失败；2 输入/环境错误。
+退出码：0 评测完成（分数高低不影响退出码）；1 自检断言失败；2 输入/环境错误；3 显式 --online 时联网核对 SKIP（不冒充通过）。
 
-基线（``--self-test``，2026-11，依赖齐全）：1.3.1 起只跑 APMCM 2026C（非洲企鹅/生态声学）
+基线（``--self-test``，2026-11，依赖齐全）：1.3.2 起只跑 APMCM 2026C（非洲企鹅/生态声学）
 的 minimal-ok 与 typical-defect 两套夹具；2023B 夹具保留为向后兼容，不再进入默认自检。
 缺 Pillow/numpy 时门禁上限下降，自检按"本机上限"断言并在输出里列出未验证项——
 跳过不等于通过。
@@ -59,6 +59,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 
 sys.path.insert(0, str(SCRIPTS_DIR))
 from review_loop.common import get_threshold, load_thresholds, setup_stdio  # noqa: E402
+from fixture_online import check_fixture  # noqa: E402
 
 # Windows 默认控制台是 cp1252（英文系统），直接 print 中文表头会
 # UnicodeEncodeError 崩在自检输出上；统一改 UTF-8，失败静默。
@@ -1209,7 +1210,7 @@ def _gate_capacity() -> tuple[float, list[str]]:
     return capacity, missing
 
 
-def self_test(min_gap: float) -> int:
+def self_test(min_gap: float, online: bool = False) -> int:
     cases = [
         ("minimal-ok", FIXTURES_DIR / "minimal-ok" / "2026C"),
         ("typical-defect", FIXTURES_DIR / "typical-defect" / "2026C"),
@@ -1217,12 +1218,21 @@ def self_test(min_gap: float) -> int:
     # 2026C 的完整题面元数据未随包收录；缺省按 10 项通用交付清单评分。
     problem = PROBLEMS_DIR / "2026" / "C.md"
     results: list[tuple[str, dict[str, Any]]] = []
+    online_results: list[dict[str, Any]] = []
     for name, path in cases:
         if not path.is_dir():
             print(f"[FAIL] fixture 缺失: {name} → {path}", file=sys.stderr)
             return EXIT_SELFTEST_FAIL
         payload = evaluate(path, problem if problem.is_file() else None, run_gates=True)
         results.append((name, payload))
+
+    if online:
+        online_targets = sorted(
+            {path.parent for path in FIXTURES_DIR.glob("*/*/online_checks.json")}
+            | {path for _name, path in cases}
+        )
+        for path in online_targets:
+            online_results.append(check_fixture(path))
 
     header = f"{'dimension':<16}" + "".join(f"{name:>16}" for name, _ in results)
     print(header)
@@ -1240,6 +1250,13 @@ def self_test(min_gap: float) -> int:
     bad_payload = results[1][1]
     gap = round(ok_payload["total"] - bad_payload["total"], 1)
     failures: list[str] = []
+    online_skips: list[str] = []
+    for online_result in online_results:
+        status = online_result.get("status")
+        if status == "FAIL":
+            failures.append(f"夹具 {online_result.get('fixture')} 在线核对 FAIL：{online_result.get('detail')}")
+        elif status == "SKIP":
+            online_skips.append(f"夹具 {online_result.get('fixture')} 在线核对 SKIP：{online_result.get('detail')}")
     if ok_payload["total"] < 60:
         failures.append(f"最小合规样例仅 {ok_payload['total']}/100（应 ≥60），fixture 自身不合规")
     if gap < min_gap:
@@ -1271,6 +1288,12 @@ def self_test(min_gap: float) -> int:
         failures.append("缺陷样例未与合规样例拉开差距")
 
     print()
+    for online_result in online_results:
+        print(f"[ONLINE] {online_result.get('fixture')}: {online_result.get('status')} ({online_result.get('detail')})")
+        for check in online_result.get("checks", []):
+            latest = check.get("latest") or {}
+            suffix = f" | 当前: {latest.get('title', '')[:80]}" if latest.get("title") else ""
+            print(f"  - {check['id']}: {check['status']} | {check.get('detail', '')}{suffix}")
     for item in unverified:
         print(f"[SKIP] {item}（本次按上限 {capacity:g}/20 断言）")
     print(f"合规样例: {ok_payload['total']}/100  缺陷样例: {bad_payload['total']}/100  分差: {gap}")
@@ -1278,6 +1301,11 @@ def self_test(min_gap: float) -> int:
         for item in failures:
             print(f"[FAIL] {item}", file=sys.stderr)
         return EXIT_SELFTEST_FAIL
+    if online_skips:
+        for item in online_skips:
+            print(f"[SKIP] {item}", file=sys.stderr)
+        print("在线核对未全部完成；SKIP 不等于 PASS，退出码 3。", file=sys.stderr)
+        return 3
     suffix = f"，门禁上限 {capacity:g}/20（缺依赖项见上方 [SKIP]）" if unverified else ""
     print(f"[PASS] 断言成立：合规样例分数 ≥60，且比缺陷样例高 {gap} 分（要求 ≥{min_gap}）{suffix}")
     return EXIT_OK
@@ -1303,6 +1331,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--report", dest="report_path", type=Path, help="把 Markdown 报告写到该文件")
     parser.add_argument("--self-test", action="store_true", help="跑 fixtures 回归断言（合规 vs 缺陷分差 ≥ --min-gap）")
     parser.add_argument("--min-gap", type=float, default=20.0, help="自检要求的最小分差（默认 20）")
+    parser.add_argument("--online", action="store_true", help="额外联网核对每个夹具的 online_checks.json（默认关闭，保持离线确定性）")
     parser.add_argument("--no-gates", action="store_true", help="跳过门禁脚本（仅调试评测器本体）")
     parser.add_argument("--quiet", action="store_true", help="只输出错误")
     return parser
@@ -1311,7 +1340,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.self_test:
-        return self_test(args.min_gap)
+        return self_test(args.min_gap, online=args.online)
     if not args.submission:
         print("错误：需要 --submission（或使用 --self-test）", file=sys.stderr)
         return EXIT_INPUT

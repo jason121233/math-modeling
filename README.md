@@ -86,6 +86,8 @@ Test-Path "$env:USERPROFILE\.dsh\skills\ultramath\SKILL.md"
 
 1.3.1 收敛五类残余风险：2026C 39 项清单新增 `审稿/2026C_证据索引.csv`，逐项回查真实 CSV 列/JSON 键/正文语句；工具包补 `multinomial_logit` / `dirichlet_multinomial` / `glmm_binomial` / `aft_survival` 四个一键函数，AFT 不再依赖 `lifelines`；影子运行不再注入 `MPLBACKEND=Agg` 等可识别变量；`0.934→0.93` 这类显示精度降级改判 `SUSPECT`；编译门增加内容哈希缓存，源变必重编，重复评审直接复用。
 
+1.3.2 给夹具补可选的联网当前情况核对：每个夹具根目录的 `online_checks.json` 声明检索主题，`scripts/fixture_online.py` 在 `--online` 时用 Crossref/URL 抓取当前结果，网络不可用记 `SKIP`、结果不符记 `FAIL`；默认 `bench_apmcm.py --self-test` 仍离线、确定性，不把联网价格/文献波动带进 100 分基线。 用法与字段见 [docs/夹具在线核对.md](docs/夹具在线核对.md)。
+
 ## 工作流一图流
 
 ```mermaid
@@ -202,7 +204,7 @@ python scripts/bench_apmcm.py --self-test         # 合规样例 vs 缺陷样例
 python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评测.md
 ```
 
-评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。1.3.0 起默认 `--self-test` 只跑 **APMCM 2026C（非洲企鹅/生态声学）** 的 minimal-ok 与 typical-defect 两套夹具；2023B 夹具保留为向后兼容，不再进入默认自检。当前基线：合规样例 **100.0**，缺陷样例 **23.8**，分差 **76.2**（断言要求合规样例门禁拿到本机可验证的上限、缺陷样例门禁不得达到上限，且合规 ≥60、分差 ≥20；缺 Pillow/numpy 时未验证项以 `[SKIP]` 列出）。1.3.1 起编译门按内容哈希缓存，本机首次冷跑两套夹具约 161 秒，缓存命中后约 6 秒。
+评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。1.3.0 起默认 `--self-test` 只跑 **APMCM 2026C（非洲企鹅/生态声学）** 的 minimal-ok 与 typical-defect 两套夹具；2023B 夹具保留为向后兼容，不再进入默认自检。当前基线：合规样例 **100.0**，缺陷样例 **23.8**，分差 **76.2**（断言要求合规样例门禁拿到本机可验证的上限、缺陷样例门禁不得达到上限，且合规 ≥60、分差 ≥20；缺 Pillow/numpy 时未验证项以 `[SKIP]` 列出）。1.3.1 起编译门按内容哈希缓存，本机首次冷跑两套夹具约 161 秒，缓存命中后约 6 秒。 1.3.2 起可加 `--online` 对夹具 `online_checks.json` 做显式联网核对；默认仍离线，联网 `SKIP` 以退出码 3 区分，不混入 100 分基线。
 
 语料缺口不掩饰，逐条记在 `benchmarks/apmcm/MISSING.md`（部分附件在微云、获奖论文只有节选、奖项等级不可考）。评测器测的是结构、数字、可复现性与门禁噪声，**不判断模型对不对**。
 

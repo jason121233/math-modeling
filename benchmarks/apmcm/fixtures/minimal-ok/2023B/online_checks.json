@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.3.2",
+  "checks": [
+    {
+      "id": "2023b-greenhouse-microclimate",
+      "provider": "crossref",
+      "query": "greenhouse microclimate control",
+      "rows": 3,
+      "minYear": 2000,
+      "claim": "玻璃温室小气候调控仍是可检索的研究主题",
+      "expectTitleAll": [
+        "greenhouse",
+        "climate"
+      ]
+    }
+  ]
+}

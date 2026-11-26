@@ -191,7 +191,7 @@ def _fetch_one(
     request = Request(
         request_url,
         headers={
-            "User-Agent": "UltraMathSourceVerifier/1.3.1 (+offline gate)",
+            "User-Agent": "UltraMathSourceVerifier/1.3.2 (+offline gate)",
             "Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8",
         },
     )

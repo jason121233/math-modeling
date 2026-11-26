@@ -229,7 +229,8 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 | 无 matplotlib | 用 PIL 或其它渲染器画等价图，满足同一 DPI/配色/无图内标题约束，并在 `运行说明.md` 声明渲染器 | 用假图占位、把示意图当实测图 |
 | 缺 Pillow/numpy（`check_figures.py` 退出码 3，`figures` 记 SKIP） | `pip install Pillow numpy` 后重跑；确实装不上 → `--soft figures` 并在交付摘要声明"图表门禁未做机器验证"。基准 `--self-test` 同机会显示 93.0 vs 22.7（门禁上限 13/20，带 `[SKIP]` 说明），装齐后回到 100.0 vs 25.9 | 把 SKIP 当通过，或顺手 `--soft` 其它检查项 |
 | 门禁 JSON 带 `threshold_warnings`，或 stderr 出现 `[WARN] 阈值文件用不上` | 阈值文件坏了/路径不对，**实际生效的不是你给的阈值**（改用了随包默认或内置默认）：修好文件后重跑，以重跑结果为准 | 直接采用这次的 verdict（例：国一档线调到 90 却没生效，88 分被判 award） |
-| 无网络 | 外部方法只能标“通用方法 + 自推导”，并在 `results/sources.json` 写 `sourceStatus: generic-self-derived` 与真实 `derivationRef`；`knowledge_source` 因外部来源无签名缓存记 SKIP（不是通过），不能补任何联网来源条目 | 编造文献、DOI、链接；把手写缓存当核验 |
+| 无网络（夹具在线核对） | 夹具 `online_checks.json` 的 Crossref/URL 核对记 `SKIP`（不能冒充 `PASS`）；默认 `bench_apmcm.py --self-test` 仍离线跑，`--online` 只是显式追加核对 | 把在线 `SKIP` 当通过，或用一次联网结果替代离线基线 |
+| 无网络（知识来源） | 外部方法只能标“通用方法 + 自推导”，并在 `results/sources.json` 写 `sourceStatus: generic-self-derived` 与真实 `derivationRef`；`knowledge_source` 因外部来源无签名缓存记 SKIP（不是通过），不能补任何联网来源条目 | 编造文献、DOI、链接；把手写缓存当核验 |
 | 无某求解库（如 ortools） | 换 HiGHS/`scipy.optimize`/自写启发式，并在论文注明实现 | 声称用过未安装的库 |
 | 无 GPU / 时间不足 | 前沿方法只写适用性分析，主模型用经典方法 | 把跑不通的模型当主结果 |
 | 分支/子代理不可用 | 主控在本会话直接完成该阶段，门禁标准不变 | 跳过门禁 |
@@ -238,7 +239,7 @@ python "$SKILL_ROOT/scripts/review_loop/engine.py" finalize 2026A --report 审�
 
 环境阻断时先报"缺什么 + 已采用的降级方案 + 影响"，其余情况自行判断继续。
 
-## 7. 代码实现层：Python 标准化计算工具包（v1.2.0 新增，v1.3.1 沿用）
+## 7. 代码实现层：Python 标准化计算工具包（v1.2.0 新增，v1.3.2 沿用）
 
 > 本层是增量追加的**代码实现层**，位置在原有模型方法论（§3 模型库索引与各篇 M01–M43）之后；原有章节、模型编号、五阶段门禁与审稿逻辑一字未改。
 >

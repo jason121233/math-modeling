@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.2 (2026-11-27)
+
+本版为夹具补“可选的联网当前情况核对”，不改变默认离线确定性，不改模型库编号与五阶段流程。
+
+### 夹具在线核对
+
+- 新增 `scripts/fixture_online.py`：读取每个夹具的 `online_checks.json`，用 `crossref` 文献检索或 `url` 页面抓取核对当前结果。
+- 四个夹具（2026C/2023B 的 minimal-ok 与 typical-defect）各有一条 `online_checks.json` 声明；`bench_apmcm.py --self-test --online` 会显示 `[ONLINE]` 结果。
+- 网络不可用/429 重试耗尽记 `SKIP`，不能冒充 `PASS`；结果存在但标题/年份不符记 `MISMATCH`（FAIL）。
+- 在线核对不进入 bench 100 分；默认 `--self-test` 仍完全不联网、结果可复现。
+- 新增 `docs/夹具在线核对.md` 与 `scripts/tests/test_fixture_online.py`（6 项离线注入测试）。
+
 ## 1.3.1 (2026-11-26)
 
 本版只收敛 1.3.0 的五类残余风险，版本升 1.3.1；不新增模型库、不改 M01–M43 编号、不改五阶段流程，也不改变 1.3.0 的知识来源门语义。

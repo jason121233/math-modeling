@@ -1,6 +1,6 @@
 {
   "$comment": "UltraMath 阈值唯一来源。persona/SKILL.md/scripts 只引用此处，冲突以此为准。",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "verify": {
     "passBelow": 0.1,
     "failAbove": 0.3,
