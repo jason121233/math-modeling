@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.1.2 (2026-11-26)
+
+本版针对 1.1.1 的对抗性测试修复 P0/P1/P2 假绿：领域门不再只认表头、引用门不再信任 `verified=true` 自证、`--allow-missing` 不能豁免 `code`，并收紧标题节点、编译日志、数字指标窗口、领域门触发、图表源码映射与近空白、占位门和 0 字节产物。
+
+### P0 直接假通过
+
+- **2026 C 领域门读数据**：`check_2026c.py` 的 CSV 必须至少一行数据，Q1 分类性能/混淆矩阵（≥3 类且计数非空）/特征重要性、Q2 距离-保真度/三档阈值/三类叫声、Q3 McNemar（表头或行内标记 + p 值）/响应模型（trial/个体键 + 数值）、Q4 情景/有效指数/半径/期望个体数，均需关键列非空；表头齐全但 0 行数据不再通过。
+- **39 项清单固定 ID**：`templates/审稿/2026C_交付清单.md` 与两套夹具改为 `Q1-01`…`Q4-09` 固定 ID；`check_2026c` 先剔除 Markdown 代码块/HTML 注释，再逐项核对，代码块里的 39 个 `- [x]` 不算。
+- **删除 `verified=true` 自证**：`citations.py` 不再因 bib 里写 `verified/checked/核验=true` 跳过外部 DOI/URL。外部引用默认 SKIP；只有本地 `citation_verification.json`（或 `citations_verified.json`）同时记录 DOI/URL、抓取时间、64 位响应 sha256 时才可 PASS。
+
+### P1 结构/语义绕过
+
+- **`--allow-missing` 白名单**：CLI 与 `summarize_checks` 默认禁止豁免 `code`，避免只留 `论文/` 把整个 `求解/` 目录洗成 `all_pass`；paper 门内部因只负责论文侧，走 `allow_code_missing=True` 显式保留 `compile/code/figures` 的旧语义。
+- **B1/B9 标题节点匹配**：B9 只在 `\section/\subsection` 标题节点里匹配汇总节标题，正文写一句 `Core Formula Summary` 不再通过；B1 摘要标题改为精确 token（`\section*{Abstract Algebra}`、`Executive Summary` 不再被当成摘要）。
+- **LaTeX 日志汇总行**：`check_latex_log.py` 增加 `There were undefined references.`、`LaTeX Warning: Citation ... undefined` 与 `There were undefined citations.`；`verify_all.check_compile` 要求 `undefined_references` 与 `undefined_citations` 均为 0。
+- **数字回溯窗口与结构编号**：指标上下文窗口 36→80 字符；`第 0.93 项` 这类小数不再按结构编号白名单跳过；`召回率 0.93` 不能再追到 `accuracy=0.93`。
+- **领域门内容触发**：`_is_2026c` 不再只看题号/目录名；出现 `审稿/2026C_交付清单.md`、论文里的 `2026 C/APMCM 2026/保真度/通讯有效性/McNemar` 或求解 CSV 的 `fidelity/effectiveness/call_type/mcnemar` 表头任两项时也触发。
+- **图表源码逐图映射**：`check_figures.generate_report` 在多图场景下要求源码出现当前图文件名（词边界，`fig1` 不匹配 `fig10`）；10 张噪声图共用一个 `run.py` 不再通过。`verify_all` 把 `source_unmapped` 记为硬失败。
+- **近空白图阈值**：`check_unicode_boxes` 极端像素阈值 `>0.995` → `>0.99`，99.3% 白底 + 一条 4px 线不再放行。
+
+### P2 误杀与占位
+
+- **零宽占位**：`check_placeholder` 先移除 `\u200b-\u200d` 等零宽/软连字符，再匹配 `TODO/TBD/FIXME`；新增 `结论待补/待补充/待补齐/待补`。
+- **0 字节产物**：`verify_all._dir_has_files` 要求文件大小 >0，`print(1)` + 0 字节 `result.csv` + 0 字节 PNG 不再通过 `check_code`/`gate_coding`。
+- **PDF 矢量图误杀**：仅有 `论文.pdf` 且 tex 含 `\includegraphics`/`tikzpicture`/`pgfplots` 时，`figures` 记 PASS（按论文图源放行），不再记 `N/A` 导致 `missing=["figures"]`。
+- **Q3 泛化表**：`p_value,test,response,oddsratio` 这类没有 McNemar 标记的普通 test 表不再让 `2026c_q3` PASS。
+- **README 测试前置**：明确“从 zip 解压后先 `npm install --no-audit --no-fund` 再 `npm test`；`schemastery` 是 devDependency，未安装会 `ERR_MODULE_NOT_FOUND`”。
+
+### 测试与升级提示
+
+- 回归：`python3 -m unittest discover -s scripts/tests -q` **310 tests OK**；`npm test` 48/48；`npm run check` 58 项 OK；`node scripts/validate-package.mjs --pack` 59 项 OK；`minimal-ok/2023B`、`minimal-ok/2026C` 全门 `all_pass=true`，`typical-defect/2023B` 6 项 FAIL、`typical-defect/2026C` 含 `domain_2026c` FAIL。
+- 版本载体 `package.json`、`package-lock.json` 两处、`dsh.plugin.json`、`values/thresholds.json`、5 个 `preset.yml` 统一为 **1.1.2**。
+
 ## 1.1.1 (2026-11-26)
 
 本版针对 1.1.0 审查中的“回归通过但质量假绿”做 P0/P1 修正：英文/占位门、2026 C 四问主模型、领域交付门，以及编译日志、验算分歧率、逐图下限、`--soft`、数字指标绑定、外部引用核验。

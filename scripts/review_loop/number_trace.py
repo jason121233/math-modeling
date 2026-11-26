@@ -101,6 +101,8 @@ _STRUCT_AFTER_RE = re.compile(
     r"^\s*(?:章|节|部分|步|问|阶段|次|类|种|条|项|页|列|行|位小数|折|个\s*(?:问题|阶段|步骤|变量))"
 )
 _DECIMAL_PLACES_RE = re.compile(r"^\s*位\s*(?:小数|有效数字|有效位)")
+# 指标名与数字之间可能隔着“的/为/达到/约”等词；36 字符窗口会被刻意拉开距离绕过。
+_METRIC_CONTEXT_CHARS = 80
 
 
 @dataclass
@@ -319,7 +321,7 @@ def _extract_tokens(text: str, already_stripped: bool = False) -> list[NumberTok
         if value is None or not math.isfinite(value):
             return
         start, end = match.span()
-        context = body[max(0, start - 36): min(len(body), end + 36)].replace("\n", " ")
+        context = body[max(0, start - _METRIC_CONTEXT_CHARS): min(len(body), end + _METRIC_CONTEXT_CHARS)].replace("\n", " ")
         found.append(
             NumberToken(
                 value=value,
@@ -374,10 +376,22 @@ def _is_structural(token: NumberToken, text: str) -> bool:
     if abs(value - round(value)) < 1e-9 and re.match(r"^\s*[-–]\s*\d", after):
         return True
     if _STRUCT_BEFORE_RE.search(before) and (
-        _STRUCT_AFTER_RE.match(after) or _DECIMAL_PLACES_RE.match(after) or abs(value) <= 99
+        _DECIMAL_PLACES_RE.match(after)
+        or (
+            abs(value - round(value)) < 1e-9
+            and (_STRUCT_AFTER_RE.match(after) is not None or abs(value) <= 99)
+        )
+        or (
+            _STRUCT_AFTER_RE.match(after) is not None
+            and re.match(r"^\s*(?:章|节|部分|式|公式|方程|表|图)", _STRUCT_AFTER_RE.match(after).group(0))
+        )
     ):
         return True
-    if _STRUCT_AFTER_RE.match(after) and abs(value) <= 99:
+    if (
+        abs(value - round(value)) < 1e-9
+        and _STRUCT_AFTER_RE.match(after)
+        and abs(value) <= 99
+    ):
         return True
     # 月份/日期：2023 年 1 月至 6 月、7 月数据
     if 1 <= abs(value) <= 31 and re.match(r"^\s*(?:月|日)", after):
@@ -413,7 +427,7 @@ def _metric_family_near(text: str, anchor: int) -> str | None:
 
 def _matches(entry: NumberEntry, token: NumberToken) -> bool:
     # 指标名必须对得上：上下文写“召回率 0.93”，注册表只有 accuracy=0.93 时不能算追溯成功。
-    context_start = max(0, token.start - 36)
+    context_start = max(0, token.start - _METRIC_CONTEXT_CHARS)
     context_family = _metric_family_near(token.context, token.start - context_start)
     entry_family = _metric_family(entry.key)
     if context_family and entry_family and context_family != entry_family:

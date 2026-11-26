@@ -292,12 +292,14 @@ def gate_paper(
         scripts_dir=scripts_dir,
         thresholds=thresholds,
         soft_reason=soft_reason,
+        allow_code_missing=True,
     )
     summary = summarize_checks(
         [artifact, *report["checks"]],
         soft=soft,
         allow_missing=allowed_missing,
         soft_reason=soft_reason,
+        allow_code_missing=True,
     )
     summary.update({"gate": "paper", "passed": summary["all_pass"]})
     return summary

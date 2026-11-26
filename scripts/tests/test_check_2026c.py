@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402
 
 sys.path.insert(0, str(support.SCRIPTS_DIR))
-from review_loop.check_2026c import check_2026c  # noqa: E402
+from review_loop.check_2026c import CHECKLIST_IDS, check_2026c  # noqa: E402
 
 _FIXTURES = support.REPO_ROOT / "benchmarks" / "apmcm" / "fixtures"
 
@@ -27,6 +27,45 @@ class Check2026CTests(unittest.TestCase):
         self.assertEqual(result["status"], "FAIL", result)
         self.assertIn("2026c_q2", result["failed"])
         self.assertIn("2026c_q4", result["failed"])
+
+    def test_header_only_table_and_code_block_checkmarks_fail(self) -> None:
+        """只有表头 0 行数据 + 代码块里的 39 个假勾选，Q1–Q4/清单全部不能过。"""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "2026C"
+            result_dir = root / "求解" / "问题1" / "结果"
+            result_dir.mkdir(parents=True)
+            header = (
+                "accuracy,f1,true,pred,feature,importance,distance,fidelity,threshold,"
+                "call_type,p_value,mcnemar,response,odds_ratio,scenario,effectiveness,radius,expected\n"
+            )
+            (result_dir / "all.csv").write_text(header, encoding="utf-8")
+            (root / "审稿").mkdir()
+            fake_checks = "\n".join(f"- [x] {item}" for item in CHECKLIST_IDS)
+            (root / "审稿" / "2026C_交付清单.md").write_text(
+                "```markdown\n" + fake_checks + "\n```\n", encoding="utf-8"
+            )
+            result = check_2026c(root)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertEqual(result["table_count"], 1)
+        for check_id in ("2026c_q1", "2026c_q2", "2026c_q3", "2026c_q4", "2026c_checklist"):
+            self.assertIn(check_id, result["failed"], result)
+
+    def test_generic_test_table_does_not_satisfy_q3(self) -> None:
+        """p_value,test,response,oddsratio 的普通 test 表没有 McNemar，Q3 不能过。"""
+        import tempfile
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "2026C"
+            shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
+            (root / "求解" / "问题1" / "结果" / "配对检验.csv").write_text(
+                "p_value,test,response,oddsratio\n0.03,demo,head_up,1.8\n", encoding="utf-8"
+            )
+            result = check_2026c(root)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("2026c_q3", result["failed"])
 
     def test_missing_paired_test_fails(self) -> None:
         """只有响应模型、没有配对检验时，Q3 不能算过。"""

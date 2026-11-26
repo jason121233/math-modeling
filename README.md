@@ -78,6 +78,7 @@ Test-Path "$env:USERPROFILE\.dsh\skills\ultramath\SKILL.md"
 1.1.0 新增高分冲刺层：M41 统计审计（分组切分、链式 MC、FDR/效应量、前提检验、否决清单）、M42 A 级方法（Urick/经验对照、frailty/AFT、音节级 DTW、可解释性）、M43 初版 B 级呈现（1.1.1 已重写为 Q4 通讯有效性）。S 级未闭环不交稿；A 级必须按数据条件启用，做不到就降级。高分增补 LaTeX 段在 `templates/论文/生态声学_高分增补.tex`。
 
 1.1.1 按审查修正主模型：Q1 改为“已知三类标签的监督分类 + 分组 CV”（M35），Q2 改为“三种相关系数加权保真度 → 距离退化 → 三档阈值 → 反解 `d_q` + bootstrap”（M38），Q3 补配对 McNemar/多项/负二项/潜伏期（M36），Q4 改为“通讯有效性指数 → 通讯半径 → 期望响应个体数 → 阈值/噪声情景 → 样本量”（M43）。新增英文模板 `templates/论文/APMCM_English.tex`、2026 C 39 项清单与 `domain_2026c` 领域门；英文格式门、编译日志、验算分歧率、逐图下限、`--soft`、数字指标绑定、DOI/URL 核验同步收紧。
+1.1.2 针对 1.1.1 的对抗性测试修复 P0/P1/P2：2026 C 领域门改为“表头 + 数据行 + 关键列值 + 39 个固定清单 ID”；删除 `verified=true` 自证，DOI/URL 只认带抓取时间与响应哈希的本地缓存；`--allow-missing` 禁止豁免 `code`；B1/B9 改标题节点精确匹配；LaTeX 日志补未定义 references/citations 汇总行；数字指标窗口扩到 80 字符并禁止小数结构编号跳过；领域门按内容证据触发；图表源码逐图映射、近空白阈值收到 99%；占位门去零宽字符；0 字节产物不再算非空；仅有 PDF 矢量图不再误杀；README 补 `npm install` 前置。
 
 ## 工作流一图流
 
@@ -297,6 +298,14 @@ Python 单测与基准自检（两者都是 CI 必跑项，目录或夹具缺失
 ```powershell
 python -m unittest discover -s scripts/tests -v
 python scripts/bench_apmcm.py --self-test
+```
+
+从 zip 解压后跑 `npm test` 前必须先安装依赖；`schemastery` 是 devDependency，未安装会报
+`ERR_MODULE_NOT_FOUND: schemastery`，不是测试失败：
+
+```powershell
+npm install --no-audit --no-fund
+npm test
 ```
 
 CI 的 `real-dsh` 任务还会安装 DSH 0.2.2-rc.5，校验真实宿主插件树，并执行一次 `dsh web` 启动烟雾测试，检查技能落盘与 Web 200 响应。

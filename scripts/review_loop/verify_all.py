@@ -12,6 +12,7 @@ v0.7.0 修复要点:
   ``format``/``placeholder``/``ai_taste``/``numbers``/``consistency`` 要 ``论文/论文.tex``，
   ``code`` 要 ``求解/``，``figures`` 要 ``求解/`` 下的 PNG。只有 ``compile`` 允许 N/A
   （无 TeX 环境是合法事实），其余项要用 ``--allow-missing format,numbers`` 显式豁免；
+  ``code`` 是建模产物，不允许用 ``--allow-missing`` 豁免（否则只留论文就能洗成全过）；
   否则「整个 论文/ 目录不存在」会被判成"全过"，那是门禁最危险的一种假绿；
 - 但"该有结果却没有"（检查脚本缺失/崩溃/输出不可解析）记为 ERROR，必须算失败；
   SKIP（产物在、缺依赖或规则不适用而没验证成）计入 unverified，不算通过。
@@ -78,6 +79,7 @@ _FAILED_STATUSES = {"FAIL", "ERROR"}
 # 其它项（format/ai_taste/numbers/code/figures）缺产物一律记 missing 阻断。
 _DEFAULT_ALLOWED_MISSING = frozenset({"compile"})
 
+
 _CHECK_IDS = (
     "compile",
     "code",
@@ -90,6 +92,10 @@ _CHECK_IDS = (
     "citations",
     "consistency",
 )
+
+# --allow-missing 只允许豁免“论文侧可选检查”；code 是建模竞赛的必备产物，
+# 不允许用 --allow-missing code 把整个 求解/ 目录豁免掉。
+_ALLOW_MISSING_WHITELIST = frozenset(set(_CHECK_IDS) - {"code"})
 
 # 模板自带的示例正文与占位标记。只匹配"渲染出来"的文字——注释已被
 # strip_tex_comments 剥掉，所以模板里保留的讲解注释不会误报。
@@ -116,12 +122,19 @@ _PLACEHOLDER_MARKERS: tuple[tuple[str, str], ...] = (
     ("TODO", "仍有 TODO 待办"),
     ("TBD", "仍有 TBD 待定"),
     ("FIXME", "仍有 FIXME 待修"),
+    ("结论待补", "结论仍待补"),
+    ("待补充", "正文仍有待补充占位"),
+    ("待补齐", "正文仍有待补齐占位"),
+    ("待补", "正文仍有待补占位"),
     ("Lorem ipsum", "仍有 Lorem ipsum 占位文本"),
 )
 
 # 流程图占位：模板画的是「步骤1…步骤9」九宫格。单看一个"步骤1"可能是正文里
 # 的正常表述，同时出现 3 个以上才算没改图。
 _STEP_RE = re.compile(r"步骤\s*([1-9])")
+# 零宽/软连字符可把 TODO、TBD 拆成看不见的字符；占位门先移除再比对。
+_INVISIBLE_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff\u00ad]")
+
 
 
 def default_scripts_dir() -> Path:
@@ -167,10 +180,18 @@ def resolve_workspace(root: Path, problem: str) -> Path:
 
 
 def _dir_has_files(directory: Path) -> bool:
-    """目录存在且含非隐藏文件。"""
+    """目录存在且含非隐藏、非空文件（0 字节占位文件不算产物）。"""
     if not directory.is_dir():
         return False
-    return any(path.is_file() and not path.name.startswith(".") for path in directory.iterdir())
+    try:
+        return any(
+            path.is_file()
+            and not path.name.startswith(".")
+            and path.stat().st_size > 0
+            for path in directory.iterdir()
+        )
+    except OSError:
+        return False
 
 
 def _tail(text: str, limit: int = 4) -> str:
@@ -287,17 +308,26 @@ def check_compile(
     if not isinstance(errors, int):
         return {"id": "compile", "status": "ERROR", "detail": "check_latex_log 未返回 errors 计数"}
     undefined = payload.get("undefined_references")
+    undefined_citations = payload.get("undefined_citations")
     missing = payload.get("missing_characters")
     undefined = undefined if isinstance(undefined, int) else -1
+    undefined_citations = undefined_citations if isinstance(undefined_citations, int) else -1
     missing = missing if isinstance(missing, int) else -1
-    status = "PASS" if errors <= max_errors and undefined == 0 and missing == 0 else "FAIL"
+    status = (
+        "PASS"
+        if errors <= max_errors and undefined == 0 and undefined_citations == 0 and missing == 0
+        else "FAIL"
+    )
     detail = (
         f"错误行数={errors}(上限 {max_errors});"
         f"未定义引用={payload.get('undefined_references', '?')};"
+        f"未定义citation={payload.get('undefined_citations', '?')};"
         f"Missing character={payload.get('missing_characters', '?')}"
     )
     if undefined != 0:
         detail += "；未定义引用必须为 0"
+    if undefined_citations != 0:
+        detail += "；未定义 citation 必须为 0"
     if missing != 0:
         detail += "；缺字必须为 0"
     return {"id": "compile", "status": status, "detail": detail}
@@ -362,8 +392,10 @@ _ABSTRACT_TITLE_RE = (
     r"(?:摘\s*(?:\\qquad\s*|\\quad\s*)?要|[Aa][Bb][Ss][Tt][Rr][Aa][Cc][Tt]|SUMMARY|Summary|summary)"
 )
 _ABSTRACT_HEADING_RE = re.compile(
-    r"\\(?:sub)*section\*?\s*\{[^{}]*" + _ABSTRACT_TITLE_RE + r"[^{}]*\}"
-    r"|\\bfseries\s*(?:\\[a-zA-Z]+\s*)*(?:\\quad\s*|\\qquad\s*)?\{?\s*" + _ABSTRACT_TITLE_RE
+    r"\\(?:sub)*section\*?\s*\{\s*" + _ABSTRACT_TITLE_RE + r"\s*\}"
+    r"|\\bfseries\s*(?:\\[a-zA-Z]+\s*)*(?:\\quad\s*|\\qquad\s*)?\{?\s*"
+    + _ABSTRACT_TITLE_RE
+    + r"(?=\s*(?:\}|\\|$))"
 )
 # 标题后紧跟的 "}"/\end{center} 不属于摘要正文，先跳过
 _ABSTRACT_TAIL_RE = re.compile(r"^\s*\}?[^\\\n]{0,4}\n?\s*(?:\\end\{center\})?\s*")
@@ -421,8 +453,19 @@ def _content_numbers(text: str) -> int:
     return len(re.findall(r"\d", _TEX_COMMAND_RE.sub("", strip_tex_code_blocks(text))))
 
 
+def _heading_key(text: str) -> str:
+    """把标题节点归一化：去 LaTeX 命令、空白与大小写，只用于精确标题匹配。"""
+    text = re.sub(r"\\[a-zA-Z@]+\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?", "", text)
+    return re.sub(r"\s+", "", text).lower()
+
+
+def _section_title_keys(text: str) -> set[str]:
+    return {_heading_key(match.group(1)) for match in re.finditer(r"\\(?:sub)*section\*?\s*\{([^{}]*)\}", text)}
+
+
 def check_format(paper_dir: Path) -> dict[str, Any]:
     """格式合规:无目录页/newpage/分页符、含核心公式汇总节、摘要含数值、无悬空引用与重复标签。"""
+
     main = (paper_dir / "论文.tex").resolve()
     if not main.is_file():
         return {"id": "format", "status": "N/A", "detail": "无 论文.tex"}
@@ -436,7 +479,6 @@ def check_format(paper_dir: Path) -> dict[str, Any]:
                 suffix = f" ({code})" if code else ""
                 issues.append(f"{path.name}: 含 {literal}{suffix}")
 
-    combined = "\n".join(texts.values())
     summary_titles = (
         "核心公式汇总",
         "Core Formula Summary",
@@ -444,13 +486,14 @@ def check_format(paper_dir: Path) -> dict[str, Any]:
         "Formula Summary",
         "Summary of Key Formulas",
     )
-    if not any(
-        title in combined
-        if not title.isascii()
-        else re.search(re.escape(title), combined, re.I)
-        for title in summary_titles
-    ):
-        issues.append("缺核心公式汇总节 (B9；中文「核心公式汇总」或英文 Core Formula Summary/Key Formulas)")
+    summary_keys = {_heading_key(title) for title in summary_titles}
+    found_summary_heading = any(
+        any(key in heading for key in summary_keys)
+        for text in texts.values()
+        for heading in _section_title_keys(text)
+    )
+    if not found_summary_heading:
+        issues.append("缺核心公式汇总节 (B9；中文「核心公式汇总」或英文 Core Formula Summary/Key Formulas 标题节点)")
 
     abstract = _abstract_body(texts.get(main, ""), texts, main)
     if abstract is None:
@@ -497,7 +540,7 @@ def check_placeholder(paper_dir: Path) -> dict[str, Any]:
         hits.append(f"{name}: {reason}")
 
     for path in collect_tex_files(paper_dir):
-        text = strip_tex_comments(read_text(path))
+        text = _INVISIBLE_RE.sub("", strip_tex_comments(read_text(path)))
         for literal, reason in _PLACEHOLDER_MARKERS:
             if re.search(re.escape(literal), text, re.I):
                 report(path.name, reason)
@@ -520,17 +563,36 @@ def _has_png(directory: Path) -> bool:
         return False
 
 
+def _has_vector_figures(paper_dir: Path) -> bool:
+    """有 论文.pdf 且 tex 里有 includegraphics/tikz/pgfplots 时视为图源存在。"""
+    if not (paper_dir / "论文.pdf").is_file():
+        return False
+    for path in collect_tex_files(paper_dir):
+        text = strip_tex_comments(read_text(path))
+        if re.search(r"\\includegraphics|\\begin\{tikzpicture\}|\\begin\{pgfplots\}", text):
+            return True
+    return False
+
+
 def check_figures(
     scripts_dir: Path,
     solve_dir: Path,
     thresholds: dict[str, Any] | None = None,
+    paper_dir: Path | None = None,
 ) -> dict[str, Any]:
     """复用随包 check_figures.py 的 JSON 输出判定图表平均分（百分制阈值）。"""
-    if not solve_dir.is_dir():
-        return {"id": "figures", "status": "N/A", "detail": "无 求解/"}
-    if not _has_png(solve_dir):
+    if solve_dir.is_dir() and _has_png(solve_dir):
+        result = _run_checker(scripts_dir, "check_figures.py", [str(solve_dir), "--json"])
+    else:
+        if paper_dir is not None and _has_vector_figures(paper_dir):
+            return {
+                "id": "figures",
+                "status": "PASS",
+                "detail": "仅有 PDF 矢量图；按论文图源放行（未逐图评分）",
+            }
+        if not solve_dir.is_dir():
+            return {"id": "figures", "status": "N/A", "detail": "无 求解/"}
         return {"id": "figures", "status": "N/A", "detail": "求解/ 下无 PNG 图表"}
-    result = _run_checker(scripts_dir, "check_figures.py", [str(solve_dir), "--json"])
     if result["state"] != "ok":
         return {"id": "figures", "status": "ERROR", "detail": result["reason"]}
     payload = result["payload"]
@@ -561,8 +623,8 @@ def check_figures(
         if any(marker in issues for marker in ("极端像素", "疑似空白", "文件过小", "尺寸过小", "无法读取")):
             failures.append(f"{name} 空白/损坏/尺寸异常")
         details = item.get("details") if isinstance(item.get("details"), dict) else {}
-        if require_source and details.get("source_missing"):
-            failures.append(f"{name} 未找到绘图源码")
+        if require_source and (details.get("source_missing") or details.get("source_unmapped")):
+            failures.append(f"{name} 未找到绘图源码/源码未映射当前图")
         dpi = item.get("dpi")
         dpi_value = float(dpi) if isinstance(dpi, (int, float)) else 0.0
         if dpi_value + 0.5 < min_dpi:
@@ -809,6 +871,7 @@ def summarize_checks(
     soft: Any = (),
     allow_missing: Any = (),
     soft_reason: str = "",
+    allow_code_missing: bool = False,
 ) -> dict[str, Any]:
     """汇总检查结果。
 
@@ -820,7 +883,19 @@ def summarize_checks(
       不等于"通过"：降级项记入 ``dowgraded``，整份报告不能 all_pass，退出码 3。
     """
     soft_set = {str(item) for item in (soft or [])}
-    allowed_missing = set(_DEFAULT_ALLOWED_MISSING) | {str(item) for item in (allow_missing or ())}
+    requested_missing = {str(item) for item in (allow_missing or ())}
+    permitted_missing = set(_ALLOW_MISSING_WHITELIST)
+    if allow_code_missing:
+        permitted_missing.add("code")
+    blocked_missing = sorted(requested_missing - permitted_missing)
+    if blocked_missing:
+        raise ValueError(
+            "--allow-missing 不允许豁免: " + ", ".join(blocked_missing)
+            + "（code/领域门属于必备产物；允许项: "
+            + ", ".join(sorted(permitted_missing))
+            + "）"
+        )
+    allowed_missing = set(_DEFAULT_ALLOWED_MISSING) | requested_missing
     result_checks: list[dict[str, Any]] = []
     failed: list[str] = []
     skipped: list[str] = []
@@ -877,8 +952,33 @@ def summarize_checks(
 
 
 def _is_2026c(problem: str, workspace: Path) -> bool:
-    """题号或工作区名含 2026C（允许空格/连字符）时启用领域门。"""
-    return bool(re.search(r"2026\s*[-_]?c\b", f"{problem} {workspace.name}", re.I))
+    """题号/工作区名或内容证据指向 2026C 时启用领域门。
+
+    不能只看目录名：把同一份 2026C 内容放到 ``foo/`` 时也必须触发领域门。
+    """
+    if re.search(r"2026\s*[-_]?c\b", f"{problem} {workspace.name}", re.I):
+        return True
+    for relative in ("审稿/2026C_交付清单.md", "求解/2026C_交付清单.md", "2026C_交付清单.md"):
+        if (workspace / relative).is_file():
+            return True
+    paper_dir = workspace / "论文"
+    if paper_dir.is_dir():
+        for path in collect_tex_files(paper_dir):
+            text = strip_tex_comments(read_text(path))
+            if re.search(r"2026\s*[-_]?C\b|APMCM\s*2026|保真度|通讯有效性|McNemar", text, re.I):
+                return True
+    solve_dir = workspace / "求解"
+    if solve_dir.is_dir():
+        for path in solve_dir.rglob("*.csv"):
+            try:
+                header = read_text(path).splitlines()[0].lower()
+            except (OSError, UnicodeError, TypeError, IndexError):
+                continue
+            markers = ("fidelity", "effectiveness", "call_type", "mcnemar", "保真度", "叫声类型", "通讯")
+            if sum(1 for marker in markers if marker in header) >= 2:
+                return True
+    return False
+
 
 
 def verify_all(
@@ -891,6 +991,7 @@ def verify_all(
     thresholds: dict[str, Any] | None = None,
     thresholds_path: Path | str | None = None,
     submission_date: str | None = None,
+    allow_code_missing: bool = False,
 ) -> dict[str, Any]:
     """汇总八类检查为机器可读结果。"""
     workspace = resolve_workspace(root, problem)
@@ -903,7 +1004,7 @@ def verify_all(
         check_code(workspace),
         check_format(paper_dir),
         check_placeholder(paper_dir),
-        check_figures(resolved_scripts, solve_dir, resolved_thresholds),
+        check_figures(resolved_scripts, solve_dir, resolved_thresholds, paper_dir),
         check_ai_taste(resolved_scripts, paper_dir, resolved_thresholds),
         check_numbers(workspace, paper_dir, resolved_thresholds),
         check_traceability(workspace, paper_dir, resolved_thresholds),
@@ -912,7 +1013,9 @@ def verify_all(
     ]
     if _is_2026c(problem, workspace):
         checks.append(check_2026c(workspace))
-    report = summarize_checks(checks, soft, allow_missing, soft_reason)
+    report = summarize_checks(
+        checks, soft, allow_missing, soft_reason, allow_code_missing=allow_code_missing
+    )
     report.update(
         {
             "problem": problem,
@@ -923,7 +1026,7 @@ def verify_all(
     return report
 
 
-def _parse_check_list(values: list[str] | None, flag: str) -> list[str]:
+def _parse_check_list(values: list[str] | None, flag: str, permitted: frozenset[str] | None = None) -> list[str]:
     """展开 --soft / --allow-missing 的逗号/空格写法。"""
     result: list[str] = []
     for value in values or []:
@@ -933,6 +1036,12 @@ def _parse_check_list(values: list[str] | None, flag: str) -> list[str]:
     unknown = [item for item in result if item not in _CHECK_IDS]
     if unknown:
         raise ValueError(f"{flag} 含未知检查项: {', '.join(unknown)}（可用: {', '.join(_CHECK_IDS)}）")
+    if permitted is not None:
+        blocked = [item for item in result if item not in permitted]
+        if blocked:
+            raise ValueError(
+                f"{flag} 不允许豁免: {', '.join(blocked)}（允许项: {', '.join(sorted(permitted))}）"
+            )
     return result
 
 
@@ -1014,7 +1123,9 @@ def main() -> None:
     args = _build_parser().parse_args()
     try:
         soft = _parse_soft(args.soft)
-        allow_missing = _parse_check_list(args.allow_missing, "--allow-missing")
+        allow_missing = _parse_check_list(
+            args.allow_missing, "--allow-missing", _ALLOW_MISSING_WHITELIST
+        )
         report = verify_all(
             Path(args.root).resolve(),
             args.problem,

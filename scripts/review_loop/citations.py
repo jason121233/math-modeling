@@ -81,9 +81,20 @@ _STRUCT_CMD_RE = re.compile(
 )
 _URL_RE = re.compile(r"https?://\S+|doi:\s*\S+", re.I)
 _DOI_RE = re.compile(r"(?i)\b10\.\d{4,9}/[^\s{}]+")
-_EXTERNAL_VERIFIED_RE = re.compile(r"(?:verified|checked|核验|已核实)\s*(?:=|:|：)\s*(?:true|yes|1|是|已)", re.I)
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _LATIN_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+
+# 本地核验缓存：只认“有 DOI/URL、抓取时间、响应哈希”的记录。
+# 作者在 bib 里写 verified=true 不是证据——那只是自证。
+_CACHE_NAMES = (
+    "citation_verification.json",
+    "citations_verified.json",
+    "citation_verification_cache.json",
+)
+_CACHE_FETCH_KEYS = ("fetched_at", "fetchedAt", "retrieved_at", "retrievedAt", "accessed", "抓取时间")
+_CACHE_HASH_KEYS = ("sha256", "response_sha256", "response_hash", "responseHash", "hash", "响应哈希")
+_SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
+
 
 
 @dataclass
@@ -343,6 +354,112 @@ def _submission_date(
     return parsed, None
 
 
+def _cache_paths(problem_dir: Path, paper_dir: Path) -> list[Path]:
+    paths: list[Path] = []
+    for base in (problem_dir, paper_dir):
+        paths.extend(base / name for name in _CACHE_NAMES)
+        paths.extend(base / "审稿" / name for name in _CACHE_NAMES)
+    return paths
+
+
+def _cache_record(raw: Any) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    doi = str(raw.get("doi") or "").strip().lower()
+    url = str(raw.get("url") or raw.get("link") or "").strip()
+    fetched_raw = next((raw.get(key) for key in _CACHE_FETCH_KEYS if raw.get(key)), "")
+    hash_raw = next((raw.get(key) for key in _CACHE_HASH_KEYS if raw.get(key)), "")
+    if not (doi or url) or not fetched_raw or not hash_raw:
+        return None
+    fetched = _parse_date(str(fetched_raw)[:10])
+    if fetched is None:
+        return None
+    hash_match = _SHA256_RE.search(str(hash_raw))
+    if hash_match is None:
+        return None
+    return {
+        "doi": doi.removeprefix("doi:").strip(),
+        "url": url.rstrip(".,;）)"),
+        "fetched": fetched.isoformat(),
+        "sha256": hash_match.group(0).lower(),
+    }
+
+
+def _iter_cache_records(payload: Any) -> Iterable[dict[str, str]]:
+    if isinstance(payload, list):
+        for item in payload:
+            record = _cache_record(item)
+            if record:
+                yield record
+    elif isinstance(payload, dict):
+        for key in ("entries", "references", "citations", "verified"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                for item in value:
+                    record = _cache_record(item)
+                    if record:
+                        yield record
+        for key, value in payload.items():
+            if isinstance(value, dict):
+                merged = dict(value)
+                if key.lower().startswith("10.") and "doi" not in merged:
+                    merged["doi"] = key
+                record = _cache_record(merged)
+                if record:
+                    yield record
+
+
+def _load_verified_refs(problem_dir: Path, paper_dir: Path) -> list[dict[str, str]]:
+    records: list[dict[str, str]] = []
+    for path in _cache_paths(problem_dir, paper_dir):
+        if not path.is_file():
+            continue
+        try:
+            payload = json.loads(read_text(path))
+        except (OSError, ValueError):
+            continue
+        records.extend(_iter_cache_records(payload))
+    return records
+
+
+def _normalize_ref(ref: str) -> tuple[str, str]:
+    text = ref.strip().rstrip(".,;）)")
+    if text.lower().startswith("doi:"):
+        text = text[4:].strip()
+    if re.fullmatch(r"10\.\d{4,9}/[^\s{}]+", text, re.I):
+        return "doi", text.lower()
+    if text.lower().startswith(("http://", "https://")):
+        return "url", text.rstrip("/").lower()
+    return "doi", text.lower()
+
+
+def _cache_covers(ref: str, records: list[dict[str, str]], submission: date | None) -> bool:
+    kind, value = _normalize_ref(ref)
+    for record in records:
+        fetched = _parse_date(record["fetched"])
+        if fetched is None or fetched > date.today():
+            continue
+        if submission is not None and fetched > submission:
+            continue
+        if kind == "doi":
+            if record["doi"] and (record["doi"] == value or record["doi"] in value):
+                return True
+        else:
+            record_url = record["url"].rstrip("/").lower()
+            if record_url and (record_url == value or record_url in value or value in record_url):
+                return True
+    return False
+
+
+def _external_refs(entries: list[BibEntry]) -> list[str]:
+    refs: list[str] = []
+    for entry in entries:
+        for match in _DOI_RE.finditer(entry.text):
+            refs.append(match.group(0).rstrip(".,;"))
+        for match in re.finditer(r"https?://[^\s{}]+", entry.text, re.I):
+            refs.append(match.group(0).rstrip(".,;"))
+    return list(dict.fromkeys(refs))
+
 def check_citations(
     problem_dir: Path,
     paper_dir: Path,
@@ -410,19 +527,22 @@ def check_citations(
     if empty_brackets > max_empty:
         issues.append(f"空括号 {empty_brackets} 处（上限 {max_empty}）")
 
-    # DOI/URL 只能证明“长得像文献”，不能证明文献真实存在。本门不联网核验，
-    # 因此带外部标识但未标注核验的文献一律 SKIP，不能给 PASS。
-    external_refs: list[str] = []
-    for entry in entries:
-        if _EXTERNAL_VERIFIED_RE.search(entry.text):
-            continue
-        for match in _DOI_RE.finditer(entry.text):
-            external_refs.append(match.group(0).rstrip(".,;"))
-        for match in re.finditer(r"https?://[^\s{}]+", entry.text, re.I):
-            external_refs.append(match.group(0).rstrip(".,;"))
-    if external_refs:
+    submission, submission_error = _submission_date(thresholds, submission_date)
+    if submission_error:
+        issues.append(submission_error)
+
+    # DOI/URL 只能证明“长得像文献”，不能证明文献真实存在。作者在 bib 里写
+    # verified=true 只是自证；只有本地缓存同时记录 DOI/URL、抓取时间、响应哈希
+    # 时才可视为已核验，否则一律 SKIP。
+    external_refs = _external_refs(entries)
+    verified_cache = _load_verified_refs(problem_dir, paper_dir)
+    unverified_refs = [
+        ref for ref in external_refs if not _cache_covers(ref, verified_cache, submission)
+    ]
+    if unverified_refs:
         soft_issues.append(
-            f"含 {len(external_refs)} 个 DOI/URL 未本地核验，需人工打开链接复核（示例: {external_refs[0]}）"
+            f"含 {len(unverified_refs)} 个 DOI/URL 未本地核验（缺 DOI/URL+抓取时间+响应哈希缓存），"
+            f"需人工复核（示例: {unverified_refs[0]}）"
         )
 
     minimum_density = float(get_threshold(thresholds, "citations", "minDensityPer1000", 1.5))
@@ -470,7 +590,7 @@ def check_citations(
         "bibliography_entries": len(entries),
         "citation_occurrences": citation_occurrences,
         "density_per_1000": round(density, 3),
-        "external_unverified": len(external_refs),
+        "external_unverified": len(unverified_refs),
     }
 
 

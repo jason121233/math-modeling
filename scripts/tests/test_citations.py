@@ -74,6 +74,69 @@ class CitationGateTests(unittest.TestCase):
         self.assertEqual(result["external_unverified"], 1)
         self.assertIn("未本地核验", result["detail"])
 
+    def test_verified_true_self_claim_cannot_pass(self) -> None:
+        """bib 里写 verified=true 只是作者自证；没有本地缓存仍只能 SKIP。"""
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. "
+            "doi:10.9999/fake.2026.001, note={verified=true}.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\end{thebibliography}\n"
+        )
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper_body(bib=bib), submission_date="2025-09-30")
+        self.assertEqual(result["status"], "SKIP", result)
+        self.assertEqual(result["external_unverified"], 1)
+
+    def test_local_cache_with_fetch_time_and_hash_passes(self) -> None:
+        """只有本地缓存同时给出 DOI、抓取时间、响应 sha256 时才可 PASS。"""
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2026.001.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\end{thebibliography}\n"
+        )
+        with support.temp_dir() as tmp:
+            workspace = Path(tmp)
+            (workspace / "审稿").mkdir(parents=True)
+            (workspace / "审稿" / "citation_verification.json").write_text(
+                json.dumps(
+                    {
+                        "entries": [
+                            {
+                                "doi": "10.9999/fake.2026.001",
+                                "url": "https://example.org/paper",
+                                "fetched_at": "2025-01-01",
+                                "sha256": "a" * 64,
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            result = self._check(tmp, _paper_body(bib=bib), submission_date="2025-09-30")
+        self.assertEqual(result["status"], "PASS", result)
+        self.assertEqual(result["external_unverified"], 0)
+
+    def test_cache_without_hash_is_not_verification(self) -> None:
+        """缓存只写 verified=true、没有响应哈希，仍不能自证通过。"""
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2026.001.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\end{thebibliography}\n"
+        )
+        with support.temp_dir() as tmp:
+            workspace = Path(tmp)
+            (workspace / "审稿").mkdir(parents=True)
+            (workspace / "审稿" / "citation_verification.json").write_text(
+                json.dumps({"entries": [{"doi": "10.9999/fake.2026.001", "verified": True}]}),
+                encoding="utf-8",
+            )
+            result = self._check(tmp, _paper_body(bib=bib), submission_date="2025-09-30")
+        self.assertEqual(result["status"], "SKIP", result)
+        self.assertEqual(result["external_unverified"], 1)
+
     def test_empty_bracket_fails(self) -> None:
         body = _paper_body().replace("输出写入结果文件", "输出写入结果文件 [ ]")
         with support.temp_dir() as tmp:

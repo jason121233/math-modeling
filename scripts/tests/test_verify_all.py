@@ -93,6 +93,14 @@ class SummarizeSemanticsTests(unittest.TestCase):
         self.assertEqual(report["missing"], [])
         self.assertEqual(report["allow_missing"], ["compile"])
 
+    def test_allow_missing_code_is_rejected(self) -> None:
+        """--allow-missing 不能把整个 求解/ 目录豁免。"""
+        with self.assertRaises(ValueError):
+            verify_all.summarize_checks(
+                [{"id": "code", "status": "N/A", "detail": "无 求解/"},],
+                allow_missing=["code"],
+            )
+
     def test_allow_missing_exempts_named_check(self) -> None:
         """显式豁免后，该 N/A 不再阻断。"""
         report = verify_all.summarize_checks(
@@ -213,6 +221,19 @@ class CompileCheckerTests(unittest.TestCase):
         self.assertEqual(check["status"], "ERROR")
         self.assertIn("check_latex_log.py", check["detail"])
 
+    def test_undefined_reference_summary_fails(self) -> None:
+        """只有 There were undefined references. 汇总行也必须失败。"""
+        with support.temp_dir() as tmp:
+            paper = self._paper_dir(
+                Path(tmp),
+                "LaTeX Warning: There were undefined references.\n"
+                "LaTeX Warning: There were undefined citations.\n",
+            )
+            check = verify_all.check_compile(paper, support.SCRIPTS_DIR)
+        self.assertEqual(check["status"], "FAIL", check)
+        self.assertIn("未定义引用", check["detail"])
+        self.assertIn("未定义 citation", check["detail"])
+
     def test_no_log_is_na(self) -> None:
         with support.temp_dir() as tmp:
             paper = Path(tmp) / "论文"
@@ -259,6 +280,20 @@ class VerifyAllIntegrationTests(unittest.TestCase):
         report = verify_all.verify_all(root, "2023B")
         ids = {item["id"] for item in report["checks"]}
         self.assertNotIn("domain_2026c", ids)
+
+    def test_2026c_domain_gate_also_triggers_on_foo_directory(self) -> None:
+        """目录名不是 2026C，但内容带 2026C 清单时仍必须跑领域门。"""
+        import shutil
+
+        with support.temp_dir() as tmp:
+            target = Path(tmp) / "foo"
+            shutil.copytree(
+                support.REPO_ROOT / "benchmarks" / "apmcm" / "fixtures" / "minimal-ok" / "2026C",
+                target,
+            )
+            report = verify_all.verify_all(Path(tmp), "foo")
+        ids = {item["id"] for item in report["checks"]}
+        self.assertIn("domain_2026c", ids)
 
 
 class FormatCheckTests(unittest.TestCase):
@@ -423,6 +458,70 @@ class FormatCheckTests(unittest.TestCase):
             )
             result = verify_all.check_placeholder(single)
         self.assertEqual(result["status"], "PASS", result["detail"])
+
+    def test_b9_body_mention_without_heading_fails(self) -> None:
+        """正文随便写一句 Core Formula Summary 不能冒充汇总节。"""
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\begin{abstract}Accuracy is 0.93.\\end{abstract}\n"
+                "本文引用 Core Formula Summary 作为说明，但没有对应标题。\n",
+            )
+            result = verify_all.check_format(paper)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("核心公式汇总节", result["detail"])
+
+    def test_abstract_algebra_is_not_an_abstract_heading(self) -> None:
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\section*{Abstract Algebra}\n"
+                "正文没有摘要。\n\\section{核心公式汇总}\n$F=1$。\n",
+            )
+            result = verify_all.check_format(paper)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("未找到摘要", result["detail"])
+
+    def test_zero_width_todo_fails(self) -> None:
+        with support.temp_dir() as tmp:
+            paper = self._paper(
+                tmp,
+                "\\begin{abstract}误差 3.2\\%\\end{abstract}\nTO\u200bDO: 补模型。\n",
+            )
+            result = verify_all.check_placeholder(paper)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("TODO", result["detail"])
+
+
+class CodeAndFigureTests(unittest.TestCase):
+    def test_zero_byte_result_and_image_fail_code_gate(self) -> None:
+        """print(1) + 0 字节 CSV/PNG 不能算“结果/图片非空”。"""
+        with support.temp_dir() as tmp:
+            question = Path(tmp) / "求解" / "问题1"
+            (question / "结果").mkdir(parents=True)
+            (question / "图片").mkdir()
+            (question / "问题1_求解.py").write_text("print(1)\n", encoding="utf-8")
+            (question / "结果" / "result.csv").write_bytes(b"")
+            (question / "图片" / "fig.png").write_bytes(b"")
+            result = verify_all.check_code(Path(tmp))
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("空结果/图片", result["detail"])
+
+    def test_pdf_vector_only_is_not_missing(self) -> None:
+        """只有 PDF 矢量图时 figures 不应被记 N/A/missing。"""
+        with support.temp_dir() as tmp:
+            root = Path(tmp)
+            paper = root / "论文"
+            paper.mkdir()
+            (paper / "论文.tex").write_text(
+                "\\includegraphics{fig.pdf}\n", encoding="utf-8", newline="\n"
+            )
+            (paper / "论文.pdf").write_bytes(b"%PDF-1.4 fake")
+            solve = root / "求解"
+            solve.mkdir()
+            result = verify_all.check_figures(support.SCRIPTS_DIR, solve, paper_dir=paper)
+        self.assertEqual(result["status"], "PASS", result)
+        self.assertIn("PDF 矢量图", result["detail"])
 
 
 class WorkspaceResolutionTests(unittest.TestCase):

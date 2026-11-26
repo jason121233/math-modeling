@@ -54,6 +54,32 @@ class SourceHeuristicTests(unittest.TestCase):
         self.assertGreater(info["score"], 1.0)
 
 
+    def test_source_filename_mapping(self) -> None:
+        """同一份 run.py 只有保存 fig2 的名字时，fig1 不能算已映射。"""
+        with support.temp_dir() as tmp:
+            source = Path(tmp) / "run.py"
+            source.write_text('fig.savefig("fig2.png", dpi=300)\n', encoding="utf-8")
+            self.assertTrue(check_figures._source_mentions_figure([str(source)], "fig2.png"))
+            self.assertFalse(check_figures._source_mentions_figure([str(source)], "fig1.png"))
+
+
+class UnicodeBoxTests(unittest.TestCase):
+    def test_near_blank_image_is_flagged(self) -> None:
+        """99% 以上纯白 + 一条 4px 线不能被当成正常图。"""
+        if not PIL_AVAILABLE:
+            self.skipTest("Pillow 未安装")
+        with support.temp_dir() as tmp:
+            path = Path(tmp) / "blank.png"
+            image = Image.new("RGB", (500, 500), "white")
+            for x in range(4):
+                for y in range(500):
+                    image.putpixel((x, y), (0, 0, 0))
+            image.save(path)
+            info = check_figures.check_unicode_boxes(str(path))
+        self.assertTrue(info["has_boxes"], info)
+        self.assertGreater(info["ratio"], 99.0)
+
+
 class CollectTests(unittest.TestCase):
     def test_recursive_by_extension_not_directory_name(self) -> None:
         """目录名不含"图片"也必须被收集（旧版静默空结果 exit 0）。"""

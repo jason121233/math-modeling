@@ -98,7 +98,7 @@ python "$SKILL_ROOT/scripts/check_numbers.py" 2026A --root .        # G1：全�
 python "$SKILL_ROOT/scripts/check_citations.py" 2026A --root . --submission-date 2025-09-30  # G3
 ```
 
-`<题号>` 只负责定位：`--root` 下有同名目录且含 `求解/` 或 `论文/` 就用它；否则只要 `--root` 本身是工作区就用它；两处都不是才报"工作区不存在"。`--json` 出机器可读报告；`--soft figures` 把 `figures` 的失败降级为 WARN、其 SKIP/N/A 也不再阻断；`--allow-missing compile` 显式豁免某一项（默认只豁免 `compile`，因为没有 TeX 时编译不出 PDF 是环境事实，论文侧由 `论文.pdf` 是否存在单独兜底）。
+`<题号>` 只负责定位：`--root` 下有同名目录且含 `求解/` 或 `论文/` 就用它；否则只要 `--root` 本身是工作区就用它；两处都不是才报"工作区不存在"。`--json` 出机器可读报告；`--soft figures` 把 `figures` 的失败降级为 WARN、其 SKIP/N/A 也不再阻断；`--allow-missing compile` 显式豁免某一项（默认只豁免 `compile`，因为没有 TeX 时编译不出 PDF 是环境事实，论文侧由 `论文.pdf` 是否存在单独兜底）；`code` 是建模产物，不允许用 `--allow-missing` 豁免。
 
 > ⚠️ `ai_taste` **中英文都判定**：中文正文占主导（≥200 字，且按 1 字≈3 词折算后仍多于英文词数）走中文词表（套话/模板连接词/问题罗列/句式重复/段落均匀）；否则英文正文 ≥200 词走英文规则（AI 套话、句首连接词堆叠、句式重复、段落长度过于均匀）。两者都不足才 SKIP——"正文过短，无足够文本评估"（退出码 3，不算通过）。英文竞赛论文（如 APMCM）正常参与判定，**不需要**默认 `--soft`；混合文档（英文论文夹中文图注/附录）按主导语言选规则，判不准时用 `--language zh|en` 强制（强制仍受最短正文约束）。只有正文确实太短无法评估时才显式 `--soft ai_taste` 并在交付摘要注明。正文没写够就补正文，不要用降级掩盖。
 

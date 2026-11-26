@@ -45,6 +45,9 @@ setup_stdio()
 
 _ERROR_LINE = re.compile(r"(?m)^!")
 _UNDEFINED_REFERENCE = "LaTeX Warning: Reference"
+_UNDEFINED_REFERENCE_SUMMARY_RE = re.compile(r"There were undefined references", re.I)
+_UNDEFINED_CITATION_RE = re.compile(r"(?i)LaTeX Warning:\s*Citation.*undefined|Citation.*undefined")
+_UNDEFINED_CITATION_SUMMARY_RE = re.compile(r"There were undefined citations", re.I)
 _MISSING_CHARACTER = "Missing character"
 _ANY_WARNING = re.compile(r"(?m)^LaTeX Warning:")
 _OVERFULL = re.compile(r"(?m)^Overfull \\hbox")
@@ -62,12 +65,21 @@ def count_undefined_references(lines: list[str]) -> int:
     return count
 
 
+def count_undefined_citations(text: str) -> int:
+    """统计未定义 citation 明细行与汇总行。"""
+    return len(_UNDEFINED_CITATION_RE.findall(text)) + len(
+        _UNDEFINED_CITATION_SUMMARY_RE.findall(text)
+    )
+
+
 def analyze_log(text: str) -> dict[str, int]:
-    """统计日志中的硬错误/未定义引用/缺字/警告/溢出盒数量。"""
+    """统计日志中的硬错误/未定义引用/未定义 citation/缺字/警告/溢出盒数量。"""
     lines = text.splitlines()
+    summary_refs = len(_UNDEFINED_REFERENCE_SUMMARY_RE.findall(text))
     return {
         "errors": len(_ERROR_LINE.findall(text)),
-        "undefined_references": count_undefined_references(lines),
+        "undefined_references": count_undefined_references(lines) + summary_refs,
+        "undefined_citations": count_undefined_citations(text),
         "missing_characters": text.count(_MISSING_CHARACTER),
         "warnings": len(_ANY_WARNING.findall(text)),
         "overfull": len(_OVERFULL.findall(text)),
@@ -134,6 +146,8 @@ def main() -> None:
         failure_reasons.append(f"错误行 {counts['errors']} > 上限 {expected}")
     if counts["undefined_references"]:
         failure_reasons.append(f"未定义引用 {counts['undefined_references']} 处")
+    if counts["undefined_citations"]:
+        failure_reasons.append(f"未定义 citation {counts['undefined_citations']} 处")
     if counts["missing_characters"]:
         failure_reasons.append(f"缺字 {counts['missing_characters']} 处")
     passed = not failure_reasons
@@ -152,6 +166,7 @@ def main() -> None:
         print(f"LaTeX 日志: {log_path}")
         print(f"  错误行(^!): {counts['errors']}（上限 {expected}）")
         print(f"  未定义引用: {counts['undefined_references']}")
+        print(f"  未定义 citation: {counts['undefined_citations']}")
         print(f"  缺字(Missing character): {counts['missing_characters']}")
         print(f"  其他警告: {counts['warnings']}；Overfull hbox: {counts['overfull']}")
         print("[PASS] 编译日志通过" if passed else "[FAIL] 编译日志未通过")

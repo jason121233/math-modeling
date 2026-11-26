@@ -324,8 +324,8 @@ def check_unicode_boxes(filepath: str) -> dict:
         white_ratio = float((gray > 245).sum()) / gray.size
         extreme = dark_ratio + white_ratio
         # 折线图/散点图本来就有大量白底（95% 很常见），不能一过 85% 就判空白。
-        # 只有接近全白/全黑（>99.5%）才按空白/损坏硬失败。
-        if extreme > 0.995:
+        # 99.3% 白底 + 一条细线仍可能被当成“正常图”；阈值收到 99.0%。
+        if extreme > 0.99:
             return {
                 "has_boxes": True,
                 "ratio": round(extreme * 100, 1),
@@ -337,7 +337,21 @@ def check_unicode_boxes(filepath: str) -> dict:
         return {"has_boxes": False, "ratio": 0, "score": 0, "issues": [f"像素检查失败: {error}"]}
 
 
+def _source_mentions_figure(sources: list[str], figure_name: str) -> bool:
+    """源码里是否出现当前图文件名（按词边界，fig1 不能匹配 fig10）。"""
+    stem = os.path.splitext(figure_name)[0]
+    pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(stem) + r"(?![A-Za-z0-9])")
+    for path in sources:
+        try:
+            if pattern.search(read_text(path)):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def generate_report(png_files: list[str], solve_dir: str, thresholds: dict | None = None) -> dict:
+
     """生成完整审查报告。"""
     min_dpi = float(get_threshold(thresholds, "figures", "minDpi", 300))
     results = []
@@ -352,6 +366,14 @@ def generate_report(png_files: list[str], solve_dir: str, thresholds: dict | Non
         dim_info = check_dimensions(png_path)
         bg_info = check_background_color(png_path)
         py_info = check_py_source(name, solve_dir, rel_path)
+        if (
+            len(png_files) > 1
+            and py_info.get("details", {}).get("matched_sources")
+            and not _source_mentions_figure(py_info["details"]["matched_sources"], name)
+        ):
+            py_info["score"] = 0
+            py_info.setdefault("issues", []).append(f"绘图源码未保存/映射到 {name}")
+            py_info.setdefault("details", {})["source_unmapped"] = True
         unicode_info = check_unicode_boxes(png_path)
 
         # 排版审美（上限 2 分）：DPI(0–2) + 尺寸(0–1) + 背景(0–1) 三项合计上限 4，折算到 2 分。

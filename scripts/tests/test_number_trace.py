@@ -74,6 +74,25 @@ class NumberTraceTests(unittest.TestCase):
         self.assertEqual(result["status"], "FAIL", result)
         self.assertIn("0.2622", result["detail"])
 
+    def test_decimal_after_di_bu_shi_jie_gou_bian_hao(self) -> None:
+        """“第 0.93 项”不是章节编号，不能当结构数字跳过。"""
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper("第 0.93 项给出结果。"), {"x": 1})
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("0.93", result["detail"])
+
+    def test_metric_label_outside_36_chars_still_binds(self) -> None:
+        """指标名与数字之间隔开 36 字符以上，也不能把召回率追到 accuracy。"""
+        filler = "本文先核对单位与数据口径再比较情景结果" * 3
+        with support.temp_dir() as tmp:
+            result = self._check(
+                tmp,
+                _paper(f"召回率{filler} 0.93。"),
+                {"accuracy": 0.93},
+            )
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("0.93", result["detail"])
+
     def test_integer_token_does_not_match_fraction(self) -> None:
         """0 不能靠四舍五入匹配 0.064——这是旧 numbers 检查最危险的假绿。"""
         with support.temp_dir() as tmp:
