@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402
 
 sys.path.insert(0, str(support.SCRIPTS_DIR))
-from review_loop.check_2026c import CHECKLIST_IDS, check_2026c  # noqa: E402
+from review_loop.check_2026c import CHECKLIST_IDS, check_2026c, _mcnemar_exact_p  # noqa: E402
 
 _FIXTURES = support.REPO_ROOT / "benchmarks" / "apmcm" / "fixtures"
 
@@ -58,6 +58,12 @@ class Check2026CTests(unittest.TestCase):
             result = check_2026c(root)
         self.assertEqual(result["status"], "FAIL", result)
         self.assertIn("2026c_q2_consistency", result["failed"])
+
+    def test_mcnemar_exact_p_stdlib_fallback(self) -> None:
+        """缺 scipy 时也必须用标准库算出 p=0.0072，不能变成 0.0 假 FAIL。"""
+        self.assertAlmostEqual(_mcnemar_exact_p(4, 17), 0.0072, places=4)
+        self.assertEqual(_mcnemar_exact_p(0, 0), 1.0)
+        self.assertEqual(_mcnemar_exact_p(1000, 1000), 1.0)
 
     def test_q2_decreasing_fidelity_passes(self) -> None:
         """正常递减仍应 PASS；非严格单调才允许看带符号 r。"""

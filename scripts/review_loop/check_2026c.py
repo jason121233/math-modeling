@@ -698,6 +698,31 @@ def _negative_trend(xs: list[float], ys: list[float], minimum_abs_r: float = 0.8
     return _pearson_r(xs, ys) <= -minimum_abs_r
 
 
+def _mcnemar_exact_p(b: float, c: float) -> float:
+    """双侧精确 McNemar p 值，只用标准库。
+
+    缺 scipy 时不能把“无法重算”记成 0.0000 的假 FAIL；这里按
+    ``2 * P(X <= min(b, c) | Bin(b + c, 0.5))`` 精确回退。用对数域求和，
+    避免大样本时 ``2 ** m`` 转 float 溢出。
+    """
+    if b < 0 or c < 0:
+        return 1.0
+    m = int(round(b + c))
+    k = int(round(min(b, c)))
+    if m <= 0:
+        return 1.0
+    log_denominator = m * math.log(2.0)
+    log_terms = [
+        math.lgamma(m + 1) - math.lgamma(i + 1) - math.lgamma(m - i + 1) - log_denominator
+        for i in range(k + 1)
+    ]
+    if not log_terms:
+        return 1.0
+    peak = max(log_terms)
+    tail = math.exp(peak) * sum(math.exp(value - peak) for value in log_terms)
+    return min(1.0, 2.0 * tail)
+
+
 def check_2026c(workspace: Path) -> dict[str, Any]:
     tables, table_errors = _load_tables(workspace)
     checks: list[dict[str, Any]] = []
@@ -957,7 +982,8 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
                 from scipy.stats import binomtest  # type: ignore
                 exact = float(binomtest(int(min(b_value, c_value)), int(b_value + c_value), 0.5, alternative="two-sided").pvalue)
             except Exception:
-                exact = 0.0
+                # 缺 scipy 时用标准库精确二项回退，避免把“无法验证”误判成 0.0000 假 FAIL。
+                exact = _mcnemar_exact_p(b_value, c_value)
             if exact <= 0 or abs(p_value - exact) > 0.01:
                 q3_parts.append(f"p={p_value:.4f} 与 b/c 精确 McNemar 重算 {exact:.4f} 不一致(±0.01)")
     if q3_model and q3_model.rows:

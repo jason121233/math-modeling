@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -34,6 +35,81 @@ class ScriptLocationTests(unittest.TestCase):
             self.assertFalse((Path(tmp) / "scripts").exists())
             self.assertNotEqual(verify_all.default_scripts_dir(), Path(tmp) / "scripts")
             self.assertTrue((verify_all.default_scripts_dir() / "check_figures.py").is_file())
+
+
+class DegradationTests(unittest.TestCase):
+    """1.3.3 跨平台报告：缺可选依赖时必须降级，不能崩溃或假 FAIL。"""
+
+    def test_rebuild_log_missing_xelatex_is_four_tuple(self) -> None:
+        with support.temp_dir() as tmp:
+            with mock.patch.object(verify_all.shutil, "which", return_value=None):
+                result = verify_all._rebuild_log(Path(tmp) / "论文", support.SCRIPTS_DIR)
+        self.assertEqual(len(result), 4)
+        self.assertEqual(result[:2], (None, None))
+        self.assertEqual(result[2], "未找到 xelatex")
+        self.assertFalse(result[3])
+
+    def test_rebuild_log_missing_tex_is_four_tuple(self) -> None:
+        with support.temp_dir() as tmp:
+            paper = Path(tmp) / "论文"
+            paper.mkdir()
+            with mock.patch.object(verify_all.shutil, "which", return_value="/usr/bin/xelatex"):
+                result = verify_all._rebuild_log(paper, support.SCRIPTS_DIR)
+        self.assertEqual(len(result), 4)
+        self.assertEqual(result[:2], (None, None))
+        self.assertEqual(result[2], "无 论文.tex")
+        self.assertFalse(result[3])
+
+    def test_rebuild_log_timeout_is_four_tuple(self) -> None:
+        with support.temp_dir() as tmp:
+            paper = Path(tmp) / "论文"
+            paper.mkdir()
+            (paper / "论文.tex").write_text("\\documentclass{article}", encoding="utf-8")
+            with mock.patch.object(verify_all.shutil, "which", return_value="/usr/bin/xelatex"), \
+                    mock.patch.object(
+                        verify_all.subprocess,
+                        "run",
+                        side_effect=subprocess.TimeoutExpired("xelatex", 1),
+                    ):
+                result = verify_all._rebuild_log(paper, support.SCRIPTS_DIR, timeout=1)
+        self.assertEqual(len(result), 4)
+        self.assertEqual(result[:2], (None, None))
+        self.assertIn("编译超时", result[2])
+        self.assertFalse(result[3])
+
+    def test_shadow_skip_does_not_hard_fail_unchanged_artifacts(self) -> None:
+        """缺 matplotlib 被跳过时，产物未改写不能记成 hard-fail。"""
+        with support.temp_dir() as tmp:
+            problem = Path(tmp) / "2026C"
+            script = problem / "求解" / "问题1" / "问题1_求解.py"
+            script.parent.mkdir(parents=True)
+            script.write_text("print('run')\n", encoding="utf-8")
+            result_file = problem / "求解" / "问题1" / "结果" / "out.csv"
+            result_file.parent.mkdir(parents=True)
+            result_file.write_text("value\n1\n", encoding="utf-8")
+            fake = subprocess.CompletedProcess(
+                args=[sys.executable, str(script)],
+                returncode=1,
+                stdout="",
+                stderr="ModuleNotFoundError: No module named 'matplotlib'\n",
+            )
+            with mock.patch.object(verify_all.subprocess, "run", return_value=fake):
+                issues, artifact_issues, skips = verify_all._run_shadow_scripts(
+                    problem, [script], timeout=5
+                )
+        self.assertEqual(skips, ["求解/问题1/问题1_求解.py 缺可选依赖 matplotlib，未执行"])
+        self.assertEqual(issues, [])
+        self.assertEqual(artifact_issues, [])
+
+    def test_check_code_returns_skip_when_shadow_skipped(self) -> None:
+        """所有脚本因缺可选依赖跳过时，code 门必须是 SKIP，不是 PASS 或 FAIL。"""
+        problem = support.REPO_ROOT / "benchmarks" / "apmcm" / "fixtures" / "minimal-ok" / "2026C"
+        with mock.patch.object(
+            verify_all, "_run_shadow_scripts", return_value=([], [], ["缺可选依赖 matplotlib"])
+        ):
+            report = verify_all.check_code(problem)
+        self.assertEqual(report["status"], "SKIP", report)
+        self.assertIn("运行验证跳过", report["detail"])
 
 
 class _FakeCheckerMixin:

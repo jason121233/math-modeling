@@ -210,6 +210,8 @@ python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评
 
 语料缺口不掩饰，逐条记在 `benchmarks/apmcm/MISSING.md`（部分附件在微云、获奖论文只有节选、奖项等级不可考）。评测器测的是结构、数字、可复现性与门禁噪声，**不判断模型对不对**。
 
+1.3.5 起，缺 `xelatex` / `scipy` / `matplotlib` 时分别把编译门、Q3 重算、影子运行代码门降级为 `SKIP`：不崩溃、不假 FAIL，但 `SKIP` 不等于 `PASS`，最终交付仍应装齐依赖复跑。
+
 ## 已知限制
 
 - **无 TeX**：不生成 PDF。Phase 3 编译门禁不通过，流程会停在报告，而不是伪造"已编译"。请安装 TeX Live / MiKTeX 并确保 `xelatex` 在 PATH。

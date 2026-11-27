@@ -1188,12 +1188,16 @@ def _run_shadow_scripts(workspace: Path, scripts: list[Path], timeout: int) -> t
                 hidden.rename(workspace)
         after = _snapshot_files(shadow)
         changed = {name for name, stamp in after.items() if before.get(name) != stamp}
-        for rel in original_artifacts:
-            if rel not in after:
-                run_issues.append(f"{rel} 原始产物未被脚本重写")
-                continue
-            if after[rel] == before[rel]:
-                run_issues.append(f"{rel} 原始产物未被脚本改写（内容/时间戳均未变）")
+        # 有脚本因缺可选依赖被跳过时，“产物未改写”是跳过的直接后果，
+        # 不能反过来把本应 SKIP 的验证记成 hard-fail。真正跑过的脚本仍由
+        # _compare_artifacts/_json_key_coverage 核对实际输出。
+        if not run_skips:
+            for rel in original_artifacts:
+                if rel not in after:
+                    run_issues.append(f"{rel} 原始产物未被脚本重写")
+                    continue
+                if after[rel] == before[rel]:
+                    run_issues.append(f"{rel} 原始产物未被脚本改写（内容/时间戳均未变）")
         json_issues = _json_key_coverage(workspace, shadow, original_artifacts)
         artifact_issues = _compare_artifacts(workspace, shadow, set(original_artifacts))
         artifact_issues.extend(json_issues)

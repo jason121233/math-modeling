@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.5 (2026-11-27)
+
+本版按《dsh-ultramath 1.3.3 修改清单》与《dsh-ultramath 1.3.3 替换与跨平台测试报告》修复 3 项“缺可选依赖时降级失败”缺陷；不改模型库、预设与五阶段流程。
+
+### 修复
+- **无 xelatex**：`_rebuild_log` 的类型注解与全部 6 条返回路径统一为 4 元组；`check_compile` 不再 `ValueError`，编译门记 `SKIP`（无 xelatex，未重编）。
+- **无 scipy**：`check_2026c` 的 McNemar 重算增加标准库精确二项回退，`b=4,c=17` 得 `p≈0.0072`，不再把“无法重算”写成 `0.0000` 假 FAIL；对数域求和避免大样本 `2**m` 溢出。
+- **无 matplotlib**：`_run_shadow_scripts` 有脚本因缺可选依赖跳过时，不再把“原始产物未被改写”计入 hard-fail；`check_code` 整体记 `SKIP`，真正跑过的脚本仍做产物比对。
+- 新增 6 项回归：无 xelatex / 无论文.tex / 编译超时返回值、McNemar 标准库回退与大样本边界、影子运行跳过不硬失败、`check_code` 跳过记 SKIP。
+
+### 回归基线
+- 全量单测 **382 项 OK**（0 failure / 0 error）。
+- `verify_all 2026C` minimal-ok **13/13 PASS**；`gates paper/framework/derivation/verifier` **4/4 PASS**。
+- `bench_apmcm --self-test` 返回码 0：格式样例 **100.0**，typical-defect **69.9**（差 30.1）；6 套单点夹具各自目标检查唯一 FAIL。
+- `npm test` **48 pass / 0 fail**；`npm run check` **58 项 OK / 0 FAIL / 0 SKIP**。
+
 ## 1.3.4 (2026-11-27)
 
 本版按《dsh-ultramath 1.3.3 对抗回归报告》与《1.3.3 需修改清单》修复 14 条已暴露缺陷（P0 3 / P1 6 / P2 5）；不新增模型库、不改 M01–M43、不改五阶段流程。
