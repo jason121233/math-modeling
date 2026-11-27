@@ -1,0 +1,3 @@
+# 运行环境（fixture 用，最小集合）
+numpy>=1.24
+matplotlib>=3.7

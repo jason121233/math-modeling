@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.3.0",
+  "entries": [
+    {
+      "key": "rf_generic_2026c",
+      "type": "model",
+      "statement": "随机森林用自助采样与随机特征子空间降低方差，适用于中小样本非线性分类；按个体分组交叉验证避免泄露。",
+      "critical": true,
+      "sourceStatus": "generic-self-derived",
+      "derivationRef": "求解/模型推导/问题1_数学推导.md#随机森林与分组交叉验证",
+      "paperRefs": [
+        "eq:classify"
+      ],
+      "paperTerms": [
+        "随机森林",
+        "分组交叉验证",
+        "交叉熵"
+      ]
+    },
+    {
+      "key": "fidelity_generic_2026c",
+      "type": "formula",
+      "statement": "自由场球面扩散与等效衰减率合并为指数衰减保真度 F(d)=exp(-alpha d)S；阈值作为情景参数重算。",
+      "critical": true,
+      "sourceStatus": "generic-self-derived",
+      "derivationRef": "求解/模型推导/问题2_数学推导.md#指数衰减保真度",
+      "paperRefs": [
+        "eq:fidelity"
+      ],
+      "paperTerms": [
+        "保真度",
+        "指数衰减",
+        "距离"
+      ]
+    },
+    {
+      "key": "mcnemar_generic_2026c",
+      "type": "formula",
+      "statement": "McNemar 配对卡方用不一致对 b/c 检验响应比例变化；只作配对检验，不作因果归因。",
+      "critical": true,
+      "sourceStatus": "generic-self-derived",
+      "derivationRef": "求解/模型推导/问题3_数学推导.md#mcnemar-配对检验",
+      "paperRefs": [
+        "eq:mcnemar"
+      ],
+      "paperTerms": [
+        "McNemar",
+        "配对检验",
+        "优势比"
+      ]
+    },
+    {
+      "key": "effectiveness_generic_2026c",
+      "type": "formula",
+      "statement": "通讯有效性指数为自定义离散化积分 E=Neff/N * R/Rmax；权重、量纲与阈值在结果表中显式给出。",
+      "critical": true,
+      "sourceStatus": "generic-self-derived",
+      "derivationRef": "求解/模型推导/问题4_数学推导.md#离散化通讯有效性指数",
+      "paperRefs": [
+        "eq:effectiveness"
+      ],
+      "paperTerms": [
+        "通讯有效性",
+        "有效半径",
+        "有效响应个体数"
+      ]
+    }
+  ]
+}

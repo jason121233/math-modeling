@@ -71,7 +71,7 @@ PAPER_BODY = (
     "\\begin{equation}x=0.8051\\label{eq:a}\\end{equation}\n"
     "最优目标值 0.8051\\cite{ref-a}，误差 3.2\\%\\cite{ref-b}。\n"
     + _filler()
-    + "\n\\begin{thebibliography}{9}\n\\bibitem{ref-a}\n\\bibitem{ref-b}\n\\end{thebibliography}\n"
+    + "\n\\begin{thebibliography}{9}\n\\bibitem{ref-a} 文献A[M]. 2022. ISBN 978-7-04-012345-6\n\\bibitem{ref-b} 文献B[M]. 2021. ISBN 978-7-03-012345-9\n\\end{thebibliography}\n"
     + "\\end{document}\n"
 )
 
@@ -311,7 +311,7 @@ class PaperGateTests(unittest.TestCase):
             "\\begin{abstract}We obtain an objective of 0.8051 with an error of 3.2\\%.\\end{abstract}\n"
             "\\section{核心公式汇总}\n\\begin{equation}x=0.8051\\end{equation}。The objective is 0.8051\\cite{ref-a} and the error is 3.2\\%.\n"
             + "All computations were repeated on a second machine and the tables were regenerated.\n" * 8
-            + "\\begin{thebibliography}{9}\n\\bibitem{ref-a}\n\\end{thebibliography}\n"
+            + "\\begin{thebibliography}{9}\n\\bibitem{ref-a} 文献A[M]. 2022. ISBN 978-7-04-012345-6\n\\end{thebibliography}\n"
             + "\\end{document}\n",
             encoding="utf-8",
         )

@@ -56,7 +56,7 @@ _METRIC_TERMS: dict[str, tuple[str, ...]] = {
     "precision": ("precision", "精确率", "查准率"),
     "recall": ("recall", "召回率", "灵敏度", "sensitivity", "tpr"),
     "specificity": ("specificity", "特异度", "tnr"),
-    "f1": ("f1", "f1-score", "f1 score", "f₁", "调和平均"),
+    "f1": ("f1", "f1-score", "f1 score", "f₁", "调和平均", "宏平均", "macro f1", "macro-f1"),
     "auc": ("auc", "roc auc", "曲线下面积"),
     "rmse": ("rmse", "均方根误差"),
     "mae": ("mae", "平均绝对误差"),

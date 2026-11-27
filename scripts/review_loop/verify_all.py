@@ -334,7 +334,10 @@ def _compile_log_payload(log_path: Path, scripts_dir: Path, thresholds: dict[str
     missing = missing if isinstance(missing, int) else -1
     status = (
         "PASS"
-        if errors <= max_errors and undefined == 0 and undefined_citations == 0
+        if payload.get("passed") is not False
+        and errors <= max_errors
+        and undefined == 0
+        and undefined_citations == 0
         else "FAIL"
     )
     detail = (
@@ -343,6 +346,10 @@ def _compile_log_payload(log_path: Path, scripts_dir: Path, thresholds: dict[str
         f"未定义citation={payload.get('undefined_citations', '?')};"
         f"Missing character={payload.get('missing_characters', '?')}"
     )
+    # check_latex_log 的“日志真实性”结论必须进入 compile，而不是只看 errors/undefined。
+    failure_reasons = payload.get("failure_reasons")
+    if payload.get("passed") is False and isinstance(failure_reasons, list) and failure_reasons:
+        detail = "；日志核验: " + "; ".join(str(item) for item in failure_reasons[:2]) + "；" + detail
     if undefined != 0:
         detail += "；未定义引用必须为 0"
     if undefined_citations != 0:
@@ -516,7 +523,7 @@ def _pdf_probe(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {"exists": False, "pages": 0, "text": "", "error": "文件不存在"}
     try:
-        import fitz  # type: ignore
+        import pymupdf as fitz  # type: ignore
     except ImportError:
         return {"exists": True, "pages": 0, "text": "", "error": "缺 PyMuPDF，无法读取 PDF 内容"}
     try:
@@ -583,14 +590,14 @@ def _rebuild_log(
     timeout: int = 120,
     max_errors: int = 0,
     runs: int = 2,
-) -> tuple[Path | None, str | None, bool]:
+) -> tuple[Path | None, Path | None, str | None, bool]:
     """重编两遍或命中内容哈希缓存；返回 (日志, 环境级错误, 是否缓存命中)。"""
     xelatex = shutil.which("xelatex")
     if not xelatex:
-        return None, "未找到 xelatex", False
+        return None, None, "未找到 xelatex", False
     tex = paper_dir / "论文.tex"
     if not tex.is_file():
-        return None, "无 论文.tex", False
+        return None, None, "无 论文.tex", False
     key = _compile_cache_key(paper_dir, scripts_dir, max_errors, runs)
     cached_pdf = None
     if key:
@@ -624,9 +631,9 @@ def _rebuild_log(
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired:
-            return None, f"编译超时（>{timeout}s）", False
+            return None, None, f"编译超时（>{timeout}s）", False
         except OSError as error:
-            return None, f"无法执行 xelatex: {error}", False
+            return None, None, f"无法执行 xelatex: {error}", False
     missfont = paper_dir / "missfont.log"
     if missfont.is_file() and missfont.stat().st_mtime >= started:
         try:
@@ -643,7 +650,7 @@ def _rebuild_log(
     try:
         log_text = read_text(log_path)
     except OSError as error:
-        return None, f"日志不可读: {error}", False
+        return None, None, f"日志不可读: {error}", False
     if _TEX_ENV_ERROR_RE.search(log_text):
         return log_path, pdf_path, "TeX 环境缺模板/宏包/字体，未完成重编", False
     if key:
@@ -671,6 +678,22 @@ def check_compile(
         )
         if rebuilt_log is not None and env_error is None:
             result = _compile_log_payload(rebuilt_log, scripts_dir, thresholds)
+            # 提交物自带的 论文.log 也必须真实：重编只能证明临时目录能编译，
+            # 不能证明交付的日志不是一行 "ok" 的假日志。
+            submitted_log = paper_dir / "论文.log"
+            if submitted_log.is_file():
+                submitted = _run_checker(
+                    scripts_dir,
+                    "check_latex_log.py",
+                    [str(submitted_log), "--json", "--expect", str(max_errors)],
+                )
+                if submitted["state"] == "ok":
+                    submitted_payload = submitted["payload"]
+                    if submitted_payload.get("passed") is False:
+                        reasons = submitted_payload.get("failure_reasons")
+                        reason_text = "; ".join(str(item) for item in reasons[:2]) if isinstance(reasons, list) and reasons else "提交日志未通过"
+                        result["status"] = "FAIL"
+                        result["detail"] = "提交日志: " + reason_text + "；" + result["detail"]
             pdf_issues, pdf_info = _pdf_artifact_issues(paper_dir, reference_pdf=rebuilt_pdf)
             if pdf_issues:
                 result["status"] = "FAIL"
@@ -814,6 +837,50 @@ def _script_signals(script: Path) -> dict[str, Any]:
             if _ABS_PATH_RE.match(node.value.strip()) and not node.value.strip().startswith(("http://", "https://")):
                 absolute_paths.append(node.value.strip()[:80])
     call_names = {_call_name(call.func) for call in calls}
+    # P2-04：可复现性/数据泄漏是“警告”而非硬失败；不替作者猜随机性，
+    # 但无种子的随机调用、split 前 fit 必须在 code detail 中可见。
+    signal_warnings: list[str] = []
+    seed_calls = {
+        "random.seed", "numpy.random.seed", "np.random.seed",
+        "torch.manual_seed", "torch.cuda.manual_seed", "torch.cuda.manual_seed_all",
+        "random.seed", "default_rng", "RandomState",
+    }
+    has_seed = any(
+        name in seed_calls or name.split(".")[-1] in {"seed", "manual_seed", "default_rng", "RandomState"}
+        for name in call_names
+    )
+    for call in calls:
+        for keyword in call.keywords:
+            if keyword.arg in {"seed", "random_state"} and isinstance(keyword.value, ast.Constant):
+                if keyword.value.value is not None:
+                    has_seed = True
+    random_calls = [
+        call for call in calls
+        if (
+            (_call_name(call.func).startswith(("random.", "np.random.", "numpy.random.", "torch.rand"))
+             or _call_name(call.func).split(".")[-1] in {"random", "rand", "randn", "randint", "choice", "shuffle", "sample"})
+            and _call_name(call.func) not in seed_calls
+        )
+    ]
+    if random_calls and not has_seed:
+        first = random_calls[0]
+        signal_warnings.append(
+            f"{script.name}:{getattr(first, 'lineno', '?')}: 随机调用无 seed/random_state，复现性不可保证"
+        )
+    split_lines = [
+        getattr(call, "lineno", 0)
+        for call in calls
+        if _call_name(call.func).split(".")[-1] == "train_test_split"
+    ]
+    fit_lines = [
+        getattr(call, "lineno", 0)
+        for call in calls
+        if _call_name(call.func).split(".")[-1] in {"fit", "fit_transform"}
+    ]
+    if split_lines and fit_lines and min(fit_lines) < min(split_lines):
+        signal_warnings.append(
+            f"{script.name}:{min(fit_lines)}: fit/fit_transform 出现在 train_test_split 之前，疑似数据泄漏"
+        )
     has_input = False
     for call in calls:
         name = _call_name(call.func)
@@ -837,6 +904,7 @@ def _script_signals(script: Path) -> dict[str, Any]:
         "absolute_paths": sorted(set(absolute_paths)),
         "hardcoded_output": hardcoded_output,
         "substantive": substantive,
+        "warnings": signal_warnings,
     }
 
 
@@ -1198,6 +1266,7 @@ def check_code(
         )
 
     evidence_issues: list[str] = []
+    code_warnings: list[str] = []
     if structure_issues:
         evidence_issues.extend(["题号结构: " + item for item in structure_issues])
     for script in scripts:
@@ -1218,6 +1287,7 @@ def check_code(
             evidence_issues.append(
                 f"{script.relative_to(problem_dir).as_posix()} 含绝对路径常量: {', '.join(signals['absolute_paths'][:2])}"
             )
+        code_warnings.extend(str(item) for item in signals.get("warnings", []))
 
     run_issues: list[str] = []
     if not syntax_issues and not evidence_issues and scripts:
@@ -1229,9 +1299,18 @@ def check_code(
 
     detail = _code_detail(syntax_issues, empty_dirs, evidence_issues, run_issues, run_skips)
     detail += f"；每问要求={required or '未判定'}（{question_source}）"
+    if code_warnings:
+        detail += "；提示: " + "; ".join(code_warnings[:3])
     hard_fail = any([syntax_issues, empty_dirs, evidence_issues, run_issues])
     status = "FAIL" if hard_fail else ("SKIP" if run_skips else "PASS")
-    return {"id": "code", "status": status, "detail": detail, "required_questions": required, "question_source": question_source}
+    return {
+        "id": "code",
+        "status": status,
+        "detail": detail,
+        "required_questions": required,
+        "question_source": question_source,
+        "warns": code_warnings,
+    }
 
 
 def _syntax_check(scripts: list[Path]) -> list[str]:
@@ -1646,6 +1725,9 @@ _PAPER_SCI_TEX_RE = re.compile(
     r"(?<![\w.])([-+]?\d+(?:\.\d+)?)\s*(?:\\times|\\cdot|\*)\s*10\s*\^\s*\{?\s*([-+]?\d+)\s*\}?"
 )
 _PAPER_SCI_E_RE = re.compile(r"(?<![\w.])([-+]?\d+(?:\.\d+)?)[eE]([-+]?\d+)(?![\w.])")
+# 只抹掉个位数枚举（1 个/3 条/2 页），避免把“40 个 trial / 120 段 / 1000 次”
+# 这类真实试验量误删；段/次也保留，与冻结登记对齐。
+_PAPER_COUNT_UNIT_RE = re.compile(r"(?<![A-Za-z0-9.])[-+]?[0-9]\s*(?:个|条|页|轮|人|项)")
 _PAPER_PLAIN_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
 _PAPER_PERCENT_RE = re.compile(r"[-+]?\d+(?:\.\d+)?\s*(?:\\%|[%％])")
 
@@ -1745,6 +1827,9 @@ def _paper_numbers(text: str) -> list[tuple[float, int, bool]]:
             found.append((value, _decimals_of(numeral.group(0)), True))
     stage = blank(stage, percents)
 
+    # 个位数计数单位（1 个/3 条/2 页）多是枚举，抹掉；
+    # 40 个 trial / 120 段 / 1000 次是真实试验量，必须保留并与冻结登记对齐。
+    stage = blank(stage, list(_PAPER_COUNT_UNIT_RE.finditer(stage)))
     for match in _PAPER_PLAIN_RE.finditer(stage):
         value = to_value(match.group(0), None)
         if value is not None:
@@ -1772,11 +1857,16 @@ def _number_match_kind(
             if is_percent and abs(value) < 1.0:
                 candidates.append((value * 100.0, _value_decimals(value)))
             for actual, entry_decimals in candidates:
-                if abs(round(actual, decimals) - round(literal, decimals)) >= 1e-9:
+                if abs(actual - literal) <= 1e-9:
+                    return ("exact", literal, decimals)
+                # 论文只写到整数（1 / 0）时不能把 0.9085 四舍五入“吸”进去：
+                # decimals==0 只允许严格相等，否则 1 会吸收所有 0~1 的冻结值。
+                if decimals < 1:
                     continue
-                if entry_decimals > decimals and decimals >= 1 and abs(actual - literal) > 1e-12:
-                    return ("rounded", literal, decimals)
-                return ("exact", literal, decimals)
+                if abs(round(actual, decimals) - literal) >= 1e-9:
+                    continue
+                # 能 round 上说明论文精度更低；一律记 rounded，绝不记 exact。
+                return ("rounded", literal, decimals)
         except (ValueError, OverflowError):
             continue
     return None
@@ -1913,6 +2003,7 @@ def summarize_checks(
     skipped: list[str] = []
     missing: list[str] = []
     unverified: list[str] = []
+    unverified_refs: list[str] = []
     warns: list[str] = []
     suspects: list[str] = []
     blocking: list[str] = []
@@ -1950,6 +2041,9 @@ def summarize_checks(
             executed_pass = True
             if check_id in _PAPER_SIDE_CHECKS:
                 paper_side_pass += 1
+        refs = check.get("unverified")
+        if isinstance(refs, list):
+            unverified_refs.extend(str(item) for item in refs if str(item).strip())
         result_checks.append(check)
 
     return {
@@ -1964,7 +2058,8 @@ def summarize_checks(
         "skipped": skipped,
         "skipped_count": len(skipped),
         "missing": sorted(missing),
-        "unverified": sorted(unverified),
+        "unverified": sorted(set(unverified) | set(unverified_refs)),
+        "unverified_refs": sorted(set(unverified_refs)),
         "suspects": sorted(suspects),
         "warns": warns,
         "blocking_checks": blocking,
@@ -2028,9 +2123,9 @@ def verify_all(
     resolved_thresholds = thresholds if isinstance(thresholds, dict) else load_thresholds(thresholds_path)
     paper_tex = paper_dir / "论文.tex"
     if paper_tex.is_file():
-        paper_check = {"id": "paper_present", "status": "PASS", "detail": "论文/论文.tex 存在"}
+        paper_check = {"id": "paper_present", "status": "PASS", "detail": "论文/论文.tex 存在（仅查 tex；PDF 真实性由 compile 管）"}
     elif allow_no_paper:
-        paper_check = {"id": "paper_present", "status": "N/A", "detail": "无 论文.tex；显式 --allow-no-paper，degraded=true"}
+        paper_check = {"id": "paper_present", "status": "N/A", "detail": "无 论文.tex（仅查 tex；PDF 由 compile 管）；显式 --allow-no-paper，degraded=true"}
     else:
         paper_check = {"id": "paper_present", "status": "FAIL", "detail": "论文/论文.tex 缺失，all_pass 必须 False"}
     checks = [
@@ -2138,7 +2233,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--allow-no-paper",
         action="store_true",
-        help="显式允许无 论文/论文.tex（必须与 --allow-missing paper 同用；报告标 degraded=true，all_pass 仍不成立）",
+        help="显式允许无 论文/论文.tex（必须与 --allow-missing paper 同用；报告标 degraded=true，all_pass 仍为 false，退出码 3；降级交付不等于通过）",
     )
     parser.add_argument("--json", action="store_true", help="输出 JSON(默认行为,保留此开关兼容调用方)")
     return parser
@@ -2155,9 +2250,15 @@ def exit_code_for(report: dict[str, Any]) -> int:
     if (
         not report.get("failed")
         and not report.get("missing")
-        and (report.get("unverified") or report.get("downgraded") or report.get("suspects"))
+        and (
+            report.get("unverified")
+            or report.get("downgraded")
+            or report.get("suspects")
+            or report.get("degraded")
+        )
     ):
-        # 产物在、依赖缺/soft 降级/精度降级：没真正验证过，按"跳过"退出，绝不冒充通过
+        # 产物在、依赖缺/soft 降级/精度降级/无纸化降级：没真正验证过，
+        # 按"跳过"退出（3），绝不冒充通过。
         return EXIT_SKIP
     return EXIT_FAIL
 

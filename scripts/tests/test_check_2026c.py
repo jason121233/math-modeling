@@ -23,10 +23,63 @@ class Check2026CTests(unittest.TestCase):
         self.assertEqual(result["checklist_checked"], 39)
 
     def test_missing_q2_q4_fails(self) -> None:
-        result = check_2026c(_FIXTURES / "typical-defect" / "2026C")
+        """缺 Q2/Q4 结果表时必须 FAIL；不再依赖 typical-defect 的残缺底稿。"""
+        import tempfile
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "2026C"
+            shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
+            shutil.rmtree(root / "求解" / "问题2" / "结果")
+            shutil.rmtree(root / "求解" / "问题4" / "结果")
+            result = check_2026c(root)
         self.assertEqual(result["status"], "FAIL", result)
         self.assertIn("2026c_q2", result["failed"])
         self.assertIn("2026c_q4", result["failed"])
+
+    def test_q2_increasing_fidelity_fails(self) -> None:
+        """距离增加、保真度反而上升时必须 FAIL，不能用无符号 R² 放行。"""
+        import tempfile
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "2026C"
+            shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
+            table = root / "求解" / "问题2" / "结果" / "保真度.csv"
+            table.write_text(
+                "﻿call_type,distance,fidelity\n"
+                + "".join(
+                    f"{call},{distance},{fidelity}\n"
+                    for call in ("flat", "mod", "tv")
+                    for distance, fidelity in ((10, 0.10), (50, 0.50), (100, 0.90), (150, 0.95))
+                ),
+                encoding="utf-8",
+            )
+            result = check_2026c(root)
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertIn("2026c_q2_consistency", result["failed"])
+
+    def test_q2_decreasing_fidelity_passes(self) -> None:
+        """正常递减仍应 PASS；非严格单调才允许看带符号 r。"""
+        import tempfile
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "2026C"
+            shutil.copytree(_FIXTURES / "minimal-ok" / "2026C", root)
+            table = root / "求解" / "问题2" / "结果" / "保真度.csv"
+            table.write_text(
+                "﻿call_type,distance,fidelity\n"
+                + "".join(
+                    f"{call},{distance},{fidelity}\n"
+                    for call in ("flat", "mod", "tv")
+                    for distance, fidelity in ((10, 0.90), (50, 0.50), (100, 0.10), (150, 0.05))
+                ),
+                encoding="utf-8",
+            )
+            result = check_2026c(root)
+        q2 = next(item for item in result["checks"] if item["id"] == "2026c_q2_consistency")
+        self.assertEqual(q2["status"], "PASS", result)
 
     def test_header_only_table_and_code_block_checkmarks_fail(self) -> None:
         """只有表头 0 行数据 + 代码块里的 39 个假勾选，Q1–Q4/清单全部不能过。"""

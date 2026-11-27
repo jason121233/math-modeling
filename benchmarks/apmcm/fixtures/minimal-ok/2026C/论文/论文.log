@@ -1,4 +1,4 @@
-This is XeTeX, Version 3.141592653-2.6-0.999993 (TeX Live 2022/dev/Debian) (preloaded format=xelatex 2026.11.16)  27 NOV 2026 03:34
+This is XeTeX, Version 3.141592653-2.6-0.999993 (TeX Live 2022/dev/Debian) (preloaded format=xelatex 2026.11.16)  27 NOV 2026 08:03
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -842,7 +842,7 @@ Package hyperref Info: Option `bookmarksopen' set `true' on input line 298.
 Package hyperref Info: Option `colorlinks' set `true' on input line 298.
 Package hyperref Info: Option `breaklinks' set `true' on input line 298.
 )
-(/tmp/minimaltex/论文.aux)
+(/tmp/minimaltex2/论文.aux)
 \openout1 = `论文.aux'.
 
 LaTeX Font Info:    Checking defaults for OML/cmm/m/it on input line 6.
@@ -985,7 +985,7 @@ LaTeX Info: Redefining \ref on input line 6.
 LaTeX Info: Redefining \pageref on input line 6.
 LaTeX Info: Redefining \nameref on input line 6.
 
-(/tmp/minimaltex/论文.out) (/tmp/minimaltex/论文.out)
+(/tmp/minimaltex2/论文.out) (/tmp/minimaltex2/论文.out)
 \@outlinefile=\write4
 \openout4 = `论文.out'.
 
@@ -1130,17 +1130,17 @@ Package fontspec Info: Font family 'FandolFang-Regular(0)' created for font
 (fontspec)             <->"[FandolFang-Regular.otf]/OT:language=dflt;"
 (fontspec)             - 'small caps'  (m/sc) with NFSS spec.: 
 
-[6] (/tmp/minimaltex/论文.aux)
+[6] (/tmp/minimaltex2/论文.aux)
 Package rerunfilecheck Info: File `论文.out' has not changed.
 (rerunfilecheck)             Checksum: 4C5D77A20E739CE5E3FCF7EA9C2DAF5E;1650.
  ) 
 Here is how much of TeX's memory you used:
  22302 strings out of 477756
- 458627 string characters out of 5843517
+ 458638 string characters out of 5843517
  807763 words of memory out of 5000000
  42541 multiletter control sequences out of 15000+600000
  479232 words of font info for 116 fonts, out of 8000000 for 9000
  264 hyphenation exceptions out of 8191
- 104i,10n,111p,462b,654s stack positions out of 5000i,500n,10000p,200000b,80000s
+ 104i,10n,111p,469b,654s stack positions out of 5000i,500n,10000p,200000b,80000s
 
-Output written on /tmp/minimaltex/论文.pdf (6 pages).
+Output written on /tmp/minimaltex2/论文.pdf (6 pages).

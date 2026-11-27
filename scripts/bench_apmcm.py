@@ -65,7 +65,7 @@ from fixture_online import check_fixture  # noqa: E402
 # UnicodeEncodeError 崩在自检输出上；统一改 UTF-8，失败静默。
 setup_stdio()
 
-VERSION = "1.0"
+VERSION = "1.3.4"
 DIMENSION_MAX = {
     "deliverables": 25.0,
     "structure": 20.0,
@@ -1233,6 +1233,7 @@ def _gate_capacity() -> tuple[float, list[str]]:
 
 
 def self_test(min_gap: float, online: bool = False) -> int:
+    print(f"bench_apmcm version={VERSION}")
     cases = [
         ("minimal-ok", FIXTURES_DIR / "minimal-ok" / "2026C"),
         ("typical-defect", FIXTURES_DIR / "typical-defect" / "2026C"),
@@ -1283,6 +1284,30 @@ def self_test(min_gap: float, online: bool = False) -> int:
     gap = round(ok_payload["total"] - bad_payload["total"], 1)
     failures: list[str] = []
     online_skips: list[str] = []
+    single_targets = {
+        "defect-pdf": ("compile", ("PDF 内容/同步", "文件不存在")),
+        "defect-log": ("compile", ("提交日志", "缺 Output written on", "缺 (./论文.tex")),
+        "defect-numbers": ("numbers", ("0.8825", "论文缺失")),
+        "defect-citations": ("citations", ("ref5", "unverified")),
+        "defect-source": ("knowledge_source", ("derivationRef 锚点不存在",)),
+        "defect-ai": ("ai_taste", ("AI味指数",)),
+    }
+
+    def checks_of(payload: dict[str, Any]) -> list[dict[str, Any]]:
+        return list((payload.get("gates_raw") or {}).get("verify_all") or [])
+
+    def failed_ids(payload: dict[str, Any]) -> list[str]:
+        return [str(check.get("id")) for check in checks_of(payload) if check.get("status") in {"FAIL", "ERROR"}]
+
+    capacity, unverified = _gate_capacity()
+    allowed_ok_failed = {"code", "figures"} if unverified else set()
+    ok_failed = failed_ids(ok_payload)
+    unexpected_ok_failed = [item for item in ok_failed if item not in allowed_ok_failed]
+    if unexpected_ok_failed:
+        failures.append(f"最小合规样例仍有 FAIL: {', '.join(unexpected_ok_failed)}")
+    ok_meta = (ok_payload.get("gates_raw") or {}).get("verify_all_meta") or {}
+    if ok_meta.get("all_pass") is not True and not unverified:
+        failures.append("最小合规样例 verify_all 未 all_pass=true")
     for online_result in online_results:
         status = online_result.get("status")
         if status == "FAIL":
@@ -1305,7 +1330,6 @@ def self_test(min_gap: float, online: bool = False) -> int:
     # check_ai_taste.py 曾把 \begin/\section 等 LaTeX 环境命令当作"句式重复"
     # （0.7.0 已修）；余量留着只会让"合规样例被门禁误扣"这种回归悄悄通过自检。
     # 上限按本机依赖算（见 _gate_capacity），缺 Pillow 的机器上不再假红。
-    capacity, unverified = _gate_capacity()
     gates_score = ok_payload["dimensions"][4]["score"]
     if gates_score < capacity - 0.05:
         failures.append(
@@ -1315,21 +1339,37 @@ def self_test(min_gap: float, online: bool = False) -> int:
     # 缺陷样例的门禁必须低于合规样例：证明门禁真的在区分好坏，而不是两边都给满分
     bad_gates = bad_payload["dimensions"][4]["score"]
     if bad_gates >= capacity - 0.05:
-        failures.append(f"缺陷样例「门禁串联」拿到 {bad_gates}/{capacity:g}，门禁未识别出缺陷")
+        failures.append(f"典型缺陷样例「门禁串联」拿到 {bad_gates}/{capacity:g}，门禁未识别出缺陷")
     if bad_payload["total"] > ok_payload["total"] - min_gap:
-        failures.append("缺陷样例未与合规样例拉开差距")
+        failures.append(f"典型缺陷样例总分 {bad_payload['total']} 未比格式样例低 {min_gap} 分")
+    bad_failed = failed_ids(bad_payload)
+    if len(bad_failed) < 3:
+        failures.append(f"典型缺陷样例只命中 {len(bad_failed)} 项检查，未体现“多缺陷综合”")
+
+    # 单点夹具：目标检查唯一 FAIL，detail 命中目标关键词，其他检查不得 FAIL。
     for name, payload in results[2:]:
-        if payload["total"] > ok_payload["total"] - min_gap:
-            failures.append(f"缺陷夹具「{name}」总分 {payload['total']} 未低于格式样例 {min_gap} 分")
-        if payload["dimensions"][4]["score"] >= capacity - 0.05:
-            failures.append(f"缺陷夹具「{name}」门禁串联 {payload['dimensions'][4]['score']} 未识别缺陷")
-        for index, dimension_id in enumerate(DIMENSION_MAX):
-            ok_score = ok_payload["dimensions"][index]["score"]
-            bad_score = payload["dimensions"][index]["score"]
-            if ok_score - bad_score < 10:
-                failures.append(
-                    f"缺陷夹具「{name}」{DIMENSION_NAMES[dimension_id]} 仅落后 {ok_score - bad_score:.1f} 分（要求 ≥10）"
-                )
+        target, keywords = single_targets.get(name, (None, ()))
+        if target is None:
+            failures.append(f"未知缺陷夹具: {name}")
+            continue
+        failed = failed_ids(payload)
+        if failed != [target]:
+            failures.append(f"缺陷夹具「{name}」FAIL 列表应为 [{target}]，实际 {failed}")
+        target_check = next((check for check in checks_of(payload) if check.get("id") == target), None)
+        if not target_check:
+            failures.append(f"缺陷夹具「{name}」缺目标检查 {target}")
+            continue
+        if target_check.get("status") != "FAIL":
+            failures.append(f"缺陷夹具「{name}」目标检查 {target} 状态为 {target_check.get('status')}，不是 FAIL")
+        detail = str(target_check.get("detail") or "")
+        if not any(keyword in detail for keyword in keywords):
+            failures.append(f"缺陷夹具「{name}」目标检查 {target} 的 detail 未命中关键词 {keywords}: {detail[:120]}")
+        for check in checks_of(payload):
+            if check.get("id") == target:
+                continue
+            if check.get("status") in {"FAIL", "ERROR"}:
+                failures.append(f"缺陷夹具「{name}」非目标检查 {check.get('id')} 失败: {check.get('detail')}")
+        print(f"[TARGET] {name}: {target} 唯一 FAIL，detail 命中 {keywords[0]}")
 
     print()
     for online_result in online_results:
@@ -1351,7 +1391,10 @@ def self_test(min_gap: float, online: bool = False) -> int:
         print("在线核对未全部完成；SKIP 不等于 PASS，退出码 3。", file=sys.stderr)
         return 3
     suffix = f"，门禁上限 {capacity:g}/20（缺依赖项见上方 [SKIP]）" if unverified else ""
-    print(f"[PASS] 断言成立：格式样例分数 ≥80，且比每个缺陷夹具高 ≥{min_gap} 分（实际典型差 {gap}）{suffix}")
+    print(
+        f"[PASS] 断言成立：格式样例分数 ≥80，典型缺陷落后 ≥{min_gap} 分（实际 {gap}）；"
+        f"单点夹具目标检查唯一 FAIL（{', '.join(single_targets)}）{suffix}"
+    )
     return EXIT_OK
 
 

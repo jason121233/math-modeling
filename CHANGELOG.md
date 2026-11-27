@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.3.4 (2026-11-27)
+
+本版按《dsh-ultramath 1.3.3 对抗回归报告》与《1.3.3 需修改清单》修复 14 条已暴露缺陷（P0 3 / P1 6 / P2 5）；不新增模型库、不改 M01–M43、不改五阶段流程。
+
+### P0
+- `_rebuild_log` 类型注解与全部 early return 统一为 4 元组；无 TeX 题记 N/A/SKIP，不再 `ValueError`。
+- `_number_match_kind` 禁止整数吸收小数：`decimals==0` 只允许严格相等；`0.9085` 对 `0.9083/1.0` 均不匹配。
+- minimal-ok 论文宏平均分数改为 0.9085，与 CSV/冻结库一致；numbers 不再假绿。
+
+### P1
+- `check_compile` 接入 `check_latex_log`：提交的 `论文.log` 缺 `Output written on …` 或 `(./论文.tex` 直接 FAIL，并在 detail 写明“提交日志”。
+- 重建 6 套单点夹具（以 minimal-ok 为底，各只注入一个缺陷）：defect-pdf/log/numbers/citations/source/ai；typical-defect 保留为多缺陷综合样例（缺模型假设节 + PDF/日志/数字/文献/来源/AI 味）。
+- bench 自检改为“单点夹具目标检查唯一 FAIL + detail 关键词 + 非目标检查不得 FAIL”；typical-defect 仍要求总分落后 ≥30。
+- Q2 距离-保真度改用带符号 Pearson r；只有 `r ≤ -0.8` 才允许非严格单调放行；`保真度.csv` 优先于原始 `segments.csv`。
+- 书籍/标准豁免必须带校验位成立的 ISBN 或标准号；`note={编的书}` 记 `unverified_bibliography` 并 FAIL。
+- citations 新增 `unverified` 列表，verify_all 顶层 `unverified`/`unverified_refs` 汇总文献键。
+
+### P2
+- `bench_apmcm.py` 的 `VERSION` 改为实际发布版本 `1.3.4`，self-test 输出 `bench_apmcm version=1.3.4`。
+- 改用 `import pymupdf as fitz`；`gates.py paper ... --json` 的 stdout 可直接 `json.load`。
+- `paper_present` detail 明确“仅查 tex；PDF 真实性由 compile 管”。
+- `check_code` 新增无 seed 随机调用、`fit/fit_transform` 早于 `train_test_split` 的警告（`warns`，不硬失败）。
+- README/SKILL/CLI 写明 `--allow-missing paper --allow-no-paper` 的 `degraded=true`、`all_pass=false`、退出码 3 语义；`degraded` 不得并入 0。
+
+### 回归基线
+- 全量单测 **376 项 OK**（新增 P0-02/P1-04/P1-05/P1-06/P2-04 覆盖）。
+- `verify_all 2026C` minimal-ok **13/13 PASS**；`gates paper/framework/derivation/verifier` **4/4 PASS**。
+- `bench_apmcm --self-test` 返回码 0：格式样例 **100.0**，typical-defect **69.9**（差 30.1）；单点夹具 defect-pdf/log **98.0**、defect-numbers **78.5**、defect-citations/source/ai **99.0**，各自目标检查唯一 FAIL。
+- `npm test` **48/48**；`npm run check` **58 OK / 0 FAIL / 0 SKIP**。
+
 ## 1.3.3 (2026-11-27)
 
 本版按《dsh-ultramath 1.3.0 需修改清单》修复对抗审查暴露的门禁后门与夹具失真；不新增模型库、不改 M01–M43、不改五阶段流程。

@@ -141,7 +141,7 @@ def extract_text_from_pdf(pdf_path: str) -> str:
     text = ""
 
     try:
-        import fitz
+        import pymupdf as fitz
 
         document = fitz.open(pdf_path)
         for page in document:

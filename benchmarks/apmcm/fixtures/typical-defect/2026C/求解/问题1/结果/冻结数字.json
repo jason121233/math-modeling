@@ -1,6 +1,136 @@
 {
-  "预测误差": {
-    "值": 0.1,
-    "来源": "有缺陷的冻结表"
+  "个体分类准确率": {
+    "值": 0.9083,
+    "单位": "1",
+    "来源": "求解/问题1/结果/分类性能.csv",
+    "sourceKey": "accuracy",
+    "source_sha256": "60d30f44b74c6683fd4c03be2091cab286368cc98be2fda4e6c292660ae89b97",
+    "sourceRow": 1
+  },
+  "平衡准确率": {
+    "值": 0.9083,
+    "单位": "1",
+    "来源": "求解/问题1/结果/分类性能.csv",
+    "sourceKey": "balanced_accuracy",
+    "source_sha256": "60d30f44b74c6683fd4c03be2091cab286368cc98be2fda4e6c292660ae89b97",
+    "sourceRow": 1
+  },
+  "宏平均分数": {
+    "值": 0.9085,
+    "单位": "1",
+    "来源": "求解/问题1/结果/分类性能.csv",
+    "sourceKey": "macro_f1",
+    "source_sha256": "60d30f44b74c6683fd4c03be2091cab286368cc98be2fda4e6c292660ae89b97",
+    "sourceRow": 1
+  },
+  "百米保真度": {
+    "值": 0.5162,
+    "单位": "1",
+    "来源": "求解/问题2/结果/保真度.csv",
+    "sourceKey": "fidelity",
+    "source_sha256": "52d66427de523929e7d29d45ebbece740effbc377e55f654c0fb68aad85d04cc",
+    "sourceRow": 3
+  },
+  "可用阈值": {
+    "值": 0.5,
+    "单位": "1",
+    "来源": "求解/问题2/结果/识别阈值.csv",
+    "sourceKey": "threshold",
+    "source_sha256": "8a7790cd088dad3d7d09c10d8b1df79d99b69ded26c56462bfedfed5d8ece205",
+    "sourceRow": 1
+  },
+  "可识别阈值": {
+    "值": 0.7,
+    "单位": "1",
+    "来源": "求解/问题2/结果/识别阈值.csv",
+    "sourceKey": "threshold",
+    "source_sha256": "8a7790cd088dad3d7d09c10d8b1df79d99b69ded26c56462bfedfed5d8ece205",
+    "sourceRow": 2
+  },
+  "高可信阈值": {
+    "值": 0.85,
+    "单位": "1",
+    "来源": "求解/问题2/结果/识别阈值.csv",
+    "sourceKey": "threshold",
+    "source_sha256": "8a7790cd088dad3d7d09c10d8b1df79d99b69ded26c56462bfedfed5d8ece205",
+    "sourceRow": 3
+  },
+  "有效通讯距离": {
+    "值": 105.22,
+    "单位": "1",
+    "来源": "求解/问题2/结果/有效距离.csv",
+    "sourceKey": "estimate",
+    "source_sha256": "3ad7499a328cbc766d99846ebedf3518384d5b6c8df3ee37838af055680e7e7d",
+    "sourceRow": 1
+  },
+  "配对检验p值": {
+    "值": 0.0072,
+    "单位": "1",
+    "来源": "求解/问题3/结果/配对检验.csv",
+    "sourceKey": "p_value",
+    "source_sha256": "65c717a10da505016fe0a05e4bc3b8822604a1a76d89386518f4cdb129e8a38d",
+    "sourceRow": 1
+  },
+  "响应优势比": {
+    "值": 1.8,
+    "单位": "1",
+    "来源": "求解/问题3/结果/响应模型.csv",
+    "sourceKey": "odds_ratio",
+    "source_sha256": "fc9895aeef0667ac0d0be415fe490a48bbfa8bc53e81944ba2381738fc3ca1e9",
+    "sourceRow": 1
+  },
+  "通讯有效性指数": {
+    "值": 0.63,
+    "单位": "1",
+    "来源": "求解/问题4/结果/通讯有效性.csv",
+    "sourceKey": "effectiveness_index",
+    "source_sha256": "3a2f2acf8b4c7e9c6af124ec91a95ae6eda6a398480b21ab2ad36e3796c6dc1d",
+    "sourceRow": 1
+  },
+  "有效通讯半径": {
+    "值": 84,
+    "单位": "米",
+    "来源": "求解/问题4/结果/通讯有效性.csv",
+    "sourceKey": "communication_radius",
+    "source_sha256": "3a2f2acf8b4c7e9c6af124ec91a95ae6eda6a398480b21ab2ad36e3796c6dc1d",
+    "sourceRow": 1
+  },
+  "期望响应个体数": {
+    "值": 12,
+    "单位": "只",
+    "来源": "求解/问题4/结果/通讯有效性.csv",
+    "sourceKey": "expected_responders",
+    "source_sha256": "3a2f2acf8b4c7e9c6af124ec91a95ae6eda6a398480b21ab2ad36e3796c6dc1d",
+    "sourceRow": 1
+  },
+  "样本总数": {
+    "值": 120,
+    "单位": "段",
+    "来源": "求解/问题1/结果/数据质量.csv",
+    "sourceKey": "records",
+    "source_sha256": "85bb97e9747121ad75b2f91d55c4a3ed5cb8644ec51f42f61fcb8f0e5d5f6cbe",
+    "sourceRow": 1
+  },
+  "Bootstrap次数": {
+    "值": 1000,
+    "单位": "次",
+    "来源": "求解/问题4/结果/Bootstrap诊断.csv",
+    "sourceKey": "n_boot",
+    "source_sha256": "67af81fd38f5fabda6fac6ee77accfa41203e80a2cf50fba9a9f6a098a28e953",
+    "sourceRow": 1
+  },
+  "trial总数": {
+    "值": 40,
+    "单位": "个",
+    "来源": "求解/问题3/结果/生存模型.csv",
+    "sourceKey": "n",
+    "source_sha256": "08f1b3bef99383de68122235b1e0e39a28ce412c9d57c1efca63b18af92953b5",
+    "sourceRow": 1
+  },
+  "统计检验效应量": {
+    "值": 0.8825,
+    "单位": "1",
+    "来源": "求解/问题1/结果/统计检验.csv",
+    "sourceKey": "effect_size"
   }
 }

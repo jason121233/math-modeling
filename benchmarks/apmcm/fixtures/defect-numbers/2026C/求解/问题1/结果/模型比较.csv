@@ -1,0 +1,4 @@
+﻿model,accuracy
+RF,0.9083
+LogReg,0.8883
+SVM,0.8983

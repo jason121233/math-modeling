@@ -1,0 +1,6 @@
+scenario,n_eff,n_total,radius,r_max,expected_responders
+base,90,120,84,100,12
+threshold_0.6,78,120,76,100,10
+threshold_0.7,66,120,70,100,8
+noise_down,100,120,96,100,14
+noise_up,74,120,72,100,9

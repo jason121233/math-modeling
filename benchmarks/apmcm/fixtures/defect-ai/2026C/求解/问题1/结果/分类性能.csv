@@ -1,2 +1,2 @@
-model,accuracy,balanced_accuracy,macro_f1
-RF,0.91,0.89,0.90
+﻿model,accuracy,balanced_accuracy,macro_f1
+RF,0.9083,0.9083,0.9085

@@ -1,0 +1,6 @@
+﻿scenario,effectiveness_index,communication_radius,expected_responders,n_eff,n_total,r_max
+base,0.63,84.0,12,90,120,100.0
+threshold_0.6,0.494,76.0,10,78,120,100.0
+threshold_0.7,0.385,70.0,8,66,120,100.0
+noise_down,0.8,96.0,14,100,120,100.0
+noise_up,0.444,72.0,9,74,120,100.0

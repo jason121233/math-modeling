@@ -105,6 +105,13 @@ _CACHE_FETCH_KEYS = ("fetched_at", "fetchedAt", "retrieved_at", "retrievedAt", "
 _CACHE_HASH_KEYS = ("sha256", "response_sha256", "response_hash", "responseHash", "hash", "响应哈希")
 _SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
 
+# 书籍/标准的纸质来源只认可核验编号：ISBN 校验位或标准号。
+# 旧版只要 note 后 40 字出现“书/标准”就豁免，note={编的书} 即可绕过。
+_ISBN_RE = re.compile(
+    r"(?i)\bISBN(?:-1[03])?\s*[\"']?\s*(?:[:：=]\s*)?\{?\s*[\"']?\s*([0-9Xx][0-9Xx\-\s]{8,20})"
+)
+_STANDARD_RE = re.compile(r"(?i)\b(?:GB(?:/T)?|ISO|IEC|ANSI|ASTM)\s*[A-Z/]*\s*\d+(?:\.\d+)*(?:\s*[-–:]\s*\d{2,4})?\b")
+
 
 
 @dataclass
@@ -390,6 +397,30 @@ def _cache_record_for(ref: str, records: dict[str, dict[str, Any]]) -> dict[str,
     return None
 
 
+def _valid_isbn(raw: str) -> bool:
+    """ISBN-10/13 校验位必须成立；只“长得像”不算可核验。"""
+    compact = re.sub(r"[^0-9Xx]", "", raw).upper()
+    if len(compact) == 10:
+        if not compact[:9].isdigit() or not (compact[9].isdigit() or compact[9] == "X"):
+            return False
+        total = sum((10 - index) * (10 if char == "X" else int(char)) for index, char in enumerate(compact))
+        return total % 11 == 0
+    if len(compact) == 13:
+        if not compact.isdigit() or not compact.startswith(("978", "979")):
+            return False
+        total = sum((1 if index % 2 == 0 else 3) * int(char) for index, char in enumerate(compact))
+        return total % 10 == 0
+    return False
+
+
+def _has_verifiable_identifier(text: str) -> bool:
+    """条目是否带可核验的 ISBN（校验位成立）或标准号。"""
+    for match in _ISBN_RE.finditer(text):
+        if _valid_isbn(match.group(1)):
+            return True
+    return bool(_STANDARD_RE.search(text))
+
+
 def _external_refs(entries: list[BibEntry]) -> list[str]:
     refs: list[str] = []
     for entry in entries:
@@ -482,9 +513,13 @@ def check_citations(
     unidentified = [
         entry.key
         for entry in entries
-        if not _external_refs([entry])
-        and not re.search(r"(?i)(?:note|isbn|publisher|出版|标准号)[^\n]{0,40}(?:书|标准|print|paper|ISBN)", entry.text)
+        if not _external_refs([entry]) and not _has_verifiable_identifier(entry.text)
     ]
+    if unidentified:
+        issues.append(
+            f"{len(unidentified)} 条文献无 DOI/URL/可核验 ISBN/标准号（unverified）: "
+            + ", ".join(unidentified[:5])
+        )
     if external_refs:
         try:
             grades = load_grade_config(thresholds)
@@ -595,6 +630,7 @@ def check_citations(
         "total_unverified": len(unverified_refs) + len(unidentified),
         "external_verified": verified_external,
         "unverified_bibliography": len(unidentified),
+        "unverified": sorted(set(unverified_refs) | set(unidentified)),
         "warns": citation_warns,
     }
 

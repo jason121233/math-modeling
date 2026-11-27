@@ -679,7 +679,8 @@ def _monotonic(values: list[float], decreasing: bool = True) -> bool:
     return True
 
 
-def _linear_r2(xs: list[float], ys: list[float]) -> float:
+def _pearson_r(xs: list[float], ys: list[float]) -> float:
+    """带符号 Pearson r；R² 分不清正负相关，距离-保真度必须看符号。"""
     if len(xs) < 3:
         return 0.0
     x_mean = sum(xs) / len(xs)
@@ -689,8 +690,12 @@ def _linear_r2(xs: list[float], ys: list[float]) -> float:
     sxy = sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys))
     if sxx <= 0 or syy <= 0:
         return 0.0
-    r = sxy / math.sqrt(sxx * syy)
-    return r * r
+    return sxy / math.sqrt(sxx * syy)
+
+
+def _negative_trend(xs: list[float], ys: list[float], minimum_abs_r: float = 0.8) -> bool:
+    """非严格单调时，只有整体显著下降（r <= -minimum_abs_r）才允许放行。"""
+    return _pearson_r(xs, ys) <= -minimum_abs_r
 
 
 def check_2026c(workspace: Path) -> dict[str, Any]:
@@ -788,7 +793,18 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
         }
     )
 
-    q2_fidelity = _find(
+    # 优先用 求解/问题2/结果/保真度.csv；裸数据 segments.csv 也含 distance/fidelity，
+    # 若按文件遍历顺序取第一张，改结果表的负样例会被原始数据“洗绿”。
+    q2_fidelity = next(
+        (
+            table
+            for table in tables
+            if Path(str(table.path)).name == "保真度.csv"
+            and _has(table.header, [("distance", "距离"), ("fidelity", "保真度", "composite")])
+            and len(table.rows) >= 2
+        ),
+        None,
+    ) or _find(
         tables,
         [("distance", "距离"), ("fidelity", "保真度", "composite")],
         min_rows=2,
@@ -853,9 +869,9 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
             if not _monotonic([float(v) for v in thresholds], decreasing=False):
                 q2_parts.append("threshold 未随档位单调递增")
             if not _monotonic([float(v) for v in fidelity], decreasing=True):
-                r2 = _linear_r2([float(v) for v in thresholds], [float(v) for v in fidelity])
-                if r2 < 0.8:
-                    q2_parts.append(f"fidelity 随阈值未单调递减且拟合 R²={r2:.2f}<0.8")
+                r = _pearson_r([float(v) for v in thresholds], [float(v) for v in fidelity])
+                if not _negative_trend([float(v) for v in thresholds], [float(v) for v in fidelity]):
+                    q2_parts.append(f"fidelity 随阈值未单调递减且 Pearson r={r:.2f} 未达 -0.8")
             if any(abs(float(t) - float(f)) < 1e-9 for t, f in zip(thresholds, fidelity)):
                 q2_parts.append("阈值不得等于保真度（同义反复）")
     if q2_fidelity and q2_fidelity.rows:
@@ -871,9 +887,10 @@ def check_2026c(workspace: Path) -> dict[str, Any]:
             points.sort()
             values = [value for _, value in points]
             if not _monotonic(values, decreasing=True):
-                r2 = _linear_r2([distance for distance, _ in points], values)
-                if r2 < 0.8:
-                    q2_parts.append(f"{label or 'all'} 距离-保真度未单调递减且 R²={r2:.2f}<0.8")
+                distances = [distance for distance, _ in points]
+                r = _pearson_r(distances, values)
+                if not _negative_trend(distances, values):
+                    q2_parts.append(f"{label or 'all'} 距离-保真度未单调递减且 Pearson r={r:.2f} 未达 -0.8")
     if q2_parts:
         q2_consistent = False
         q2_consistency_detail = "; ".join(q2_parts)

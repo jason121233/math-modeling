@@ -114,6 +114,8 @@ python "$SKILL_ROOT/scripts/check_citations.py" 2026A --root . --submission-date
 
 `<题号>` 只负责定位：`--root` 下有同名目录且含 `求解/` 或 `论文/` 就用它；否则只要 `--root` 本身是工作区就用它；两处都不是才报"工作区不存在"。`--json` 出机器可读报告；`--soft figures` 把 `figures` 的失败降级为 WARN、其 SKIP/N/A 也不再阻断；`--allow-missing compile` / `--allow-missing figures` 可显式豁免对应项（没有 TeX、没有绘图依赖是环境事实）；`paper` 只能与 `--allow-no-paper` 同用，且该模式必须显式声明；`code` 是建模产物，不允许用 `--allow-missing` 豁免。
 
+> ⚠️ `--allow-missing paper --allow-no-paper` 只允许**无纸化交付**，不改变判定：输出 `degraded=true`、`all_pass=false`、退出码 `3`；`degraded` 不得并入 `0`，也不得在交付摘要里写成“通过”。
+
 > ⚠️ `ai_taste` **中英文都判定**：中文正文占主导（≥200 字，且按 1 字≈3 词折算后仍多于英文词数）走中文词表（套话/模板连接词/问题罗列/句式重复/段落均匀）；否则英文正文 ≥200 词走英文规则（AI 套话、句首连接词堆叠、句式重复、段落长度过于均匀）。两者都不足才 SKIP——"正文过短，无足够文本评估"（退出码 3，不算通过）。英文竞赛论文（如 APMCM）正常参与判定，**不需要**默认 `--soft`；混合文档（英文论文夹中文图注/附录）按主导语言选规则，判不准时用 `--language zh|en` 强制（强制仍受最短正文约束）。只有正文确实太短无法评估时才显式 `--soft ai_taste` 并在交付摘要注明。正文没写够就补正文，不要用降级掩盖。
 
 > ⚠️ `placeholder` 是专门防"模板示例没改就交"的：模板自带的示例正文里有 12.3%、82.1% 这类**编造数字**，`format` 的"摘要含数值"会被它们骗过，`placeholder` 不会。命中时逐条报出文件与原因，按提示把示例段整段替换为真实结果。
@@ -122,7 +124,7 @@ python "$SKILL_ROOT/scripts/check_citations.py" 2026A --root . --submission-date
 
 > ⚠️ `traceability` 是 G1 的硬闸：正文、摘要、表、图注、附录里每个数字 token 都必须能回溯到 `results/numbers.json` 或 `求解/**/冻结数字.json`；同一个 key 在不同注册表里取不同值即 FAIL。白名单只放年份、章节/图表/公式号、`第N步`、页码等结构性数字，**结果、参数、百分比、区间端点都不放**。`0` 不能靠四舍五入匹配 `0.064`——整数 token 不匹配小数注册值。
 
-> ⚠️ `citations` 是 G3 的硬闸：空括号 `[ ]` / `[ , ]` = 0；未被正文引用的文献 = 0；`[n]` 越界 = 0；每千字（中文按字、英文按词）引用密度 ≥ `citations.minDensityPer1000`（默认 1.5）；文献访问日期不得晚于提交日期。提交日期用 `--submission-date`、`ULTRAMATH_SUBMISSION_DATE` 或 `values/thresholds.json` 的 `citations.submissionDate` 指定；有访问日期但没给提交日期记 SKIP，**不是通过**。正文过短（<200 字/词）时密度不判定，但空括号/未引文献/越界仍然照查。
+> ⚠️ `citations` 是 G3 的硬闸：空括号 `[ ]` / `[ , ]` = 0；未被正文引用的文献 = 0；`[n]` 越界 = 0；每千字（中文按字、英文按词）引用密度 ≥ `citations.minDensityPer1000`（默认 1.5）；文献访问日期不得晚于提交日期。每条文献必须有 DOI/URL 或校验位成立的 ISBN/标准号；`note={编的书}` 这类纸质说明不豁免，直接记 `unverified_bibliography` 并 FAIL；`verify_all` 顶层 `unverified` 会汇总未核验文献键。提交日期用 `--submission-date`、`ULTRAMATH_SUBMISSION_DATE` 或 `values/thresholds.json` 的 `citations.submissionDate` 指定；有访问日期但没给提交日期记 SKIP，**不是通过**。正文过短（<200 字/词）时密度不判定，但空括号/未引文献/越界仍然照查。
 
 **退出码**：`0` 全过 / `3` 无失败、无缺失，但有检查项**未能验证**（`unverified`：缺依赖如 Pillow，或正文过短无法评估的 `ai_taste`）/ `1` 其余不通过（有 FAIL/ERROR，或 `missing`：交付清单里的必备产物缺失）/ `2` 参数或工作区错误。**`3` 不是通过**——必须人工复核、补齐依赖或确认"不适用"后用 `--soft <检查项>` 显式降级再重跑，CI 里不得把 3 并进成功。`gates.py paper` 同样接受 `--soft <检查项>`，与 `verify_all` 同口径。
 

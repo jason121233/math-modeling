@@ -193,6 +193,8 @@ python "$SKILL_ROOT/scripts/review_loop/blind_review.py" . --require-award
 
 `verify_all.py` 退出码：`0` 全过 / `1` 有阻断项（含交付清单必备产物缺失 `missing`）/ `2` 参数或工作区错误 / `3` 有检查项未能验证（缺依赖，或正文过短无法评估的 AI 味）——**`3` 必须人工复核，不得当通过**；确认无风险后用 `--soft <检查项>` 显式降级再重跑。
 
+`--allow-missing paper --allow-no-paper` 只允许**无纸化交付**：输出 `degraded=true`、`all_pass=false`、退出码 `3`。`degraded` 不得并入 `0`，也不得写成“通过”；无纸化交付仍要在摘要与交付说明里显式标注。
+
 ## 基准测试
 
 仓库自带 APMCM（亚太赛）历史赛题与官方选登优秀论文语料，以及一个把门禁脚本串起来打分的评测器，用来回答"这套技能是否真的能产出可交付、可复现、可判分的论文"。
@@ -204,7 +206,7 @@ python scripts/bench_apmcm.py --self-test         # 格式样例 vs 缺陷样例
 python scripts/bench_apmcm.py --submission <目录> --problem 2023B --report 评测.md
 ```
 
-评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。1.3.3 起默认 `--self-test` 跑 **APMCM 2026C（非洲企鹅/生态声学）** 的 1 个格式样例 + 7 个缺陷夹具（typical-defect 与 defect-pdf/log/numbers/citations/source/ai）；2023B 夹具保留为向后兼容，不再进入默认自检。当前基线：格式样例 **100.0**，缺陷样例 **23.2**，分差 **76.8**（断言要求格式样例 ≥80、每个缺陷夹具低于格式样例至少 30 分、且逐维度差距 ≥10；缺 Pillow/numpy 时未验证项以 `[SKIP]` 列出）。1.3.1 起编译门按内容哈希缓存，本机首次冷跑 8 套夹具约 11 分钟，缓存命中后大幅缩短。 1.3.2 起可加 `--online` 对夹具 `online_checks.json` 做显式联网核对；默认仍离线，联网 `SKIP` 以退出码 3 区分，不混入 100 分基线。
+评测维度（合计 100）：交付完整性 25 / 结构合规 20 / 数值一致性 20 / 可复现性 15 / 门禁脚本串联 20。1.3.4 起默认 `--self-test` 跑 **APMCM 2026C（非洲企鹅/生态声学）** 的 1 个格式样例 + 1 个多缺陷综合样例（typical-defect）+ 6 个单点缺陷夹具（defect-pdf/log/numbers/citations/source/ai）；2023B 夹具保留为向后兼容，不再进入默认自检。断言分两类：`typical-defect` 仍要求总分比格式样例低 ≥30；单点夹具改为要求**目标检查唯一 FAIL、detail 命中目标关键词、其余检查不得 FAIL**（不再要求每套总分落后 30，避免“为凑分差把非目标维度也弄坏”）。当前基线：格式样例 **100.0**，typical-defect **69.9**；单点夹具仅在各自目标检查失败（defect-pdf/log 98.0、defect-numbers 78.5、defect-citations/source/ai 99.0）。缺 Pillow/numpy 时未验证项以 `[SKIP]` 列出，自检按本机可验证上限断言。1.3.1 起编译门按内容哈希缓存，本机首次冷跑 8 套夹具约 11 分钟，缓存命中后大幅缩短。1.3.2 起可加 `--online` 对夹具 `online_checks.json` 做显式联网核对；默认仍离线，联网 `SKIP` 以退出码 3 区分，不混入 100 分基线。
 
 语料缺口不掩饰，逐条记在 `benchmarks/apmcm/MISSING.md`（部分附件在微云、获奖论文只有节选、奖项等级不可考）。评测器测的是结构、数字、可复现性与门禁噪声，**不判断模型对不对**。
 

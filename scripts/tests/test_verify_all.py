@@ -167,6 +167,18 @@ class SummarizeSemanticsTests(unittest.TestCase):
         self.assertNotIn("numbers", report["failed"])
         self.assertEqual(verify_all.exit_code_for(report), 3)
 
+    def test_literature_unverified_refs_are_summed_at_top_level(self) -> None:
+        """文献未核验也要进顶层 unverified，不能只藏在 detail 里。"""
+        report = verify_all.summarize_checks(
+            [
+                {"id": "citations", "status": "FAIL", "detail": "1 条文献无 DOI", "unverified": ["ref5"]},
+                {"id": "code", "status": "PASS", "detail": "ok"},
+            ]
+        )
+        self.assertFalse(report["all_pass"])
+        self.assertIn("ref5", report["unverified"])
+        self.assertIn("ref5", report["unverified_refs"])
+
     def test_all_na_is_not_pass(self) -> None:
         """全部 N/A 说明该有结果却没有 → 不能算通过。"""
         report = verify_all.summarize_checks(
@@ -308,6 +320,21 @@ class NumberPrecisionTests(unittest.TestCase):
             frozen.write_text('{"目标值": {"值": 0.934, "来源": "求解/问题1/结果/指标.csv", "sourceKey": "值"}}\n', encoding="utf-8")
             result = verify_all.check_numbers(root, paper)
         self.assertEqual(result["status"], "PASS", result)
+    def test_integer_one_does_not_absorb_decimal_frozen_value(self) -> None:
+        """论文只写 1 / 0.9083 时，不能把冻结 0.9085 四舍五入吸收成 exact。"""
+        literals = [(0.9083, 4, False), (1.0, 0, False)]
+        self.assertIsNone(verify_all._number_match_kind(0.9085, literals))
+        self.assertEqual(
+            verify_all._number_match_kind(0.9085, [(0.9085, 4, False)]),
+            ("exact", 0.9085, 4),
+        )
+
+    def test_paper_numbers_keep_trial_counts_but_drop_single_digit_enumeration(self) -> None:
+        """120 段 / 40 个 trial 是真实试验量要保留；1 个异常是个位数枚举要抹掉。"""
+        literals = verify_all._paper_numbers("共 120 段叫声与 40 个 trial，另有 1 个异常。")
+        self.assertTrue(any(value == 120.0 for value, _, _ in literals), literals)
+        self.assertTrue(any(value == 40.0 for value, _, _ in literals), literals)
+        self.assertFalse(any(value == 1.0 for value, _, _ in literals), literals)
 
 
 class CompileCheckerTests(unittest.TestCase):
@@ -321,7 +348,7 @@ class CompileCheckerTests(unittest.TestCase):
 
     def test_clean_log_passes(self) -> None:
         with support.temp_dir() as tmp:
-            paper = self._paper_dir(Path(tmp), "This is XeTeX\nOutput written on 论文.pdf (3 pages).\n")
+            paper = self._paper_dir(Path(tmp), "This is XeTeX\n(./论文.tex\nOutput written on 论文.pdf (3 pages).\n")
             check = verify_all.check_compile(paper, support.SCRIPTS_DIR)
         self.assertEqual(check["status"], "PASS", check)
 
@@ -612,6 +639,38 @@ class FormatCheckTests(unittest.TestCase):
         self.assertEqual(result["status"], "FAIL", result)
         self.assertIn("TODO", result["detail"])
 
+
+class ScriptSignalTests(unittest.TestCase):
+    """P2-04：无种子随机、split 前 fit 必须在 AST 信号里可见。"""
+
+    def _signals(self, body: str) -> dict:
+        with support.temp_dir() as tmp:
+            script = Path(tmp) / "run.py"
+            script.write_text(body, encoding="utf-8")
+            return verify_all._script_signals(script)
+
+    def test_unseeded_random_warns(self) -> None:
+        result = self._signals("import random\nx = random.random()\nprint(x)\n")
+        self.assertTrue(any("随机调用无 seed" in item for item in result["warnings"]), result)
+
+    def test_fit_before_split_warns_leakage(self) -> None:
+        result = self._signals(
+            "from sklearn.preprocessing import StandardScaler\n"
+            "from sklearn.model_selection import train_test_split\n"
+            "scaler = StandardScaler()\n"
+            "scaler.fit(X)\n"
+            "X_train, X_test, y_train, y_test = train_test_split(X, y)\n"
+        )
+        self.assertTrue(any("疑似数据泄漏" in item for item in result["warnings"]), result)
+
+    def test_random_state_zero_counts_as_seed(self) -> None:
+        result = self._signals(
+            "import numpy as np\n"
+            "np.random.seed(0)\n"
+            "x = np.random.rand()\n"
+            "print(x)\n"
+        )
+        self.assertFalse(any("随机调用无 seed" in item for item in result["warnings"]), result)
 
 class CodeAndFigureTests(unittest.TestCase):
     def test_zero_byte_result_and_image_fail_code_gate(self) -> None:

@@ -27,8 +27,8 @@ def _paper_body(cites: str = r"\cite{ref1}\cite{ref2}", extra: str = "", bib: st
     if bib is None:
         bib = (
             "\\begin{thebibliography}{9}\n"
-            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022.\n"
-            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. ISBN 978-7-04-012345-6\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021. ISBN 978-7-03-012345-9\n"
             "\\end{thebibliography}\n"
         )
     return (
@@ -61,12 +61,25 @@ class CitationGateTests(unittest.TestCase):
         self.assertEqual(result["empty_brackets"], 0)
         self.assertEqual(result["bibliography_entries"], 2)
 
+    def test_book_note_without_isbn_fails(self) -> None:
+        """note={编的书} 不是可核验来源；没有 ISBN/标准号必须 FAIL 并列 unverified。"""
+        bib = (
+            "\\begin{thebibliography}{9}\n"
+            "\\bibitem{ref1} 假作者. 编造的书[M]. 北京: 虚构出版社, 2023. note = {编的书}\n"
+            "\\end{thebibliography}\n"
+        )
+        with support.temp_dir() as tmp:
+            result = self._check(tmp, _paper_body(cites=r"\cite{ref1}", bib=bib))
+        self.assertEqual(result["status"], "FAIL", result)
+        self.assertEqual(result["unverified_bibliography"], 1, result)
+        self.assertEqual(result["unverified"], ["ref1"], result)
+
     def test_external_doi_is_skip_not_pass(self) -> None:
         """带 DOI/URL 但未本地核验，只能 SKIP；不能靠结构合法就判 PASS。"""
         bib = (
             "\\begin{thebibliography}{9}\n"
             "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2022.001.\n"
-            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021. ISBN 978-7-03-012345-9\n"
             "\\end{thebibliography}\n"
         )
         with support.temp_dir() as tmp:
@@ -81,7 +94,7 @@ class CitationGateTests(unittest.TestCase):
             "\\begin{thebibliography}{9}\n"
             "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. "
             "doi:10.9999/fake.2026.001, note={verified=true}.\n"
-            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021. ISBN 978-7-03-012345-9\n"
             "\\end{thebibliography}\n"
         )
         with support.temp_dir() as tmp:
@@ -94,7 +107,7 @@ class CitationGateTests(unittest.TestCase):
         bib = (
             "\\begin{thebibliography}{9}\n"
             "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2026.001.\n"
-            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021. ISBN 978-7-03-012345-9\n"
             "\\end{thebibliography}\n"
         )
         with support.temp_dir() as tmp:
@@ -125,7 +138,7 @@ class CitationGateTests(unittest.TestCase):
         bib = (
             "\\begin{thebibliography}{9}\n"
             "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2026.001.\n"
-            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021. ISBN 978-7-03-012345-9\n"
             "\\end{thebibliography}\n"
         )
         with support.temp_dir() as tmp:
@@ -145,7 +158,7 @@ class CitationGateTests(unittest.TestCase):
         bib = (
             "\\begin{thebibliography}{9}\n"
             "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. doi:10.9999/fake.2026.001.\n"
-            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021. ISBN 978-7-03-012345-9\n"
             "\\end{thebibliography}\n"
         )
         with support.temp_dir() as tmp:
@@ -270,8 +283,8 @@ class CitationGateTests(unittest.TestCase):
             paper = workspace / "论文"
             paper.mkdir(parents=True, exist_ok=True)
             (paper / "refs.bib").write_text(
-                "@article{ref1, author={Zhang, S.}, title={Charging site planning}, year={2022}}\n"
-                "@article{ref2, author={Chen, L.}, title={Demand forecasting}, year={2021}}\n",
+                "@article{ref1, author={Zhang, S.}, title={Charging site planning}, year={2022}, isbn={978-7-04-012345-6}}\n"
+                "@article{ref2, author={Chen, L.}, title={Demand forecasting}, year={2021}, isbn={978-7-03-012345-9}}\n",
                 encoding="utf-8",
             )
             body = _paper_body(bib="\\bibliography{refs}\n")
@@ -288,8 +301,8 @@ class CitationGateTests(unittest.TestCase):
                 json.dumps(
                     {
                         "entries": [
-                            {"key": "ref1", "title": "Charging site planning", "year": 2022},
-                            {"key": "ref2", "title": "Demand forecasting", "year": 2021},
+                            {"key": "ref1", "title": "Charging site planning", "year": 2022, "isbn": "978-7-04-012345-6"},
+                            {"key": "ref2", "title": "Demand forecasting", "year": 2021, "isbn": "978-7-03-012345-9"},
                         ]
                     },
                     ensure_ascii=False,
@@ -303,8 +316,8 @@ class CitationGateTests(unittest.TestCase):
     def test_numeric_citation_maps_to_entry(self) -> None:
         bib = (
             "\\begin{thebibliography}{9}\n"
-            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022.\n"
-            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021.\n"
+            "\\bibitem{ref1} Zhang S. Charging site planning[J]. 2022. ISBN 978-7-04-012345-6\n"
+            "\\bibitem{ref2} Chen L. Demand forecasting[J]. 2021. ISBN 978-7-03-012345-9\n"
             "\\end{thebibliography}\n"
         )
         body = _paper_body(cites="", bib=bib, extra="\n已有研究 [1,2] 给出该结论。\n")
