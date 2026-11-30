@@ -121,7 +121,7 @@ Remove-Item "$env:USERPROFILE\.dsh\skills\.write-test"
 dsh --profile web --dump-config | Select-String "dsh-ultramath|preset-ultramath"
 ```
 
-若仍加载旧版，检查 profile 的 `node_modules/dsh-ultramath` 是否是指向旧内部工作区的 Junction，必要时重装。
+若仍加载旧版，检查 profile 的 `node_modules/dsh-ultramath` 是否指向旧安装目录的 Junction（Windows）或软链接，必要时卸载后重装。
 
 ## 8. 装完不生效，必须重启吗
 

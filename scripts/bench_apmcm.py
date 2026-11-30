@@ -65,7 +65,7 @@ from fixture_online import check_fixture  # noqa: E402
 # UnicodeEncodeError 崩在自检输出上；统一改 UTF-8，失败静默。
 setup_stdio()
 
-VERSION = "1.3.7"
+VERSION = "1.3.8"
 DIMENSION_MAX = {
     "deliverables": 25.0,
     "structure": 20.0,

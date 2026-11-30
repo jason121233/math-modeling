@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.8 (2026-11-30)
+
+开源发布合规调整：许可改为 **PolyForm Noncommercial 1.0.0**（仅限非商业使用），README 增加"不得直接用于竞赛提交"警告与合规说明，并把受版权保护的 APMCM 赛题、附件与获奖论文语料移出版本库。
+
+### 变更
+- `LICENSE`：MIT → PolyForm Noncommercial 1.0.0；`package.json` 的 `license` 同步。
+- `README.md`：新增竞赛提交警告、合规使用与免责声明、第三方版权说明；英文段落同步。
+- 对外名称统一：README 标题改为「数学建模」，不再在标题露出内部包名；GitHub 仓库地址改为 `math-modeling`，`package.json` 的 repository 同步。
+- `benchmarks/apmcm/problems/`、`benchmarks/apmcm/awards/`：取消入库并加入 `.gitignore`；`benchmarks/README.md` 说明语料需本地自备、不得再分发。
+- 版本载体同步到 1.3.8；`cordis.patch.yml` 重新生成。
+
+### 回归基线
+- `npm run check` 58 项 OK；`npm test` 48 pass；`python -m unittest` 382 OK；`verify_all 2026C` 13/13；`gates` 4/4；`bench_apmcm --self-test` 通过（仅用 fixtures，不依赖已移除语料）。
+
 ## 1.3.7 (2026-11-30)
 
 对外发布准备：README 重写为面向使用者的说明（定位、功能、安装、工作流、限制），仓库地址改到 GitHub，`AGENTS.md` 去掉内部工作区表述。无功能变更。

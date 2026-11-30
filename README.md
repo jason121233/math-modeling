@@ -1,10 +1,13 @@
-# 数学建模 · dsh-ultramath
+# 数学建模
 
 **面向数学建模竞赛（APMCM / CUMCM / MCM）的 DSH 插件。** 五个角色预设分工协作，43 篇模型库按需加载，LaTeX 模板直接可用，三个阶段门禁用命令行判定——把「读题 → 建模 → 编码 → 验算 → 论文 → 审稿」变成一条可检查、可复现的流水线。
 
 [快速开始](#快速开始) · [工作流](#工作流) · [English](#english)
 
 > 这不是"一键生成获奖论文"的按钮。它不生成赛题数据、不替你选题，也不保证名次；它负责让分工、产物和数字都有据可查。
+
+> [!WARNING]
+> **不能直接用于竞赛提交。** 本项目是流程、模板与检查工具，不生产可直接提交的参赛作品。使用它生成的任何文字、代码、图表与论文，必须由参赛者独立理解、复核、重算并改写完善；直接提交生成内容可能违反竞赛规则与学术诚信要求。各赛事对 AI 工具的规定不同（可能要求声明或限制使用），**使用前请以当届官方规则为准**。
 
 ## 它解决什么问题
 
@@ -22,7 +25,7 @@
 | 论文模板 | cumcmthesis 多文件结构 + 英文模板 + 合并脚本 |
 | 确定性门禁 | 11 项（2026C 为 12 项）：编译日志、代码运行、格式与交叉引用、占位残留、图表、AI 味、数字回溯、知识来源、引用、跨位置一致性等 |
 | 评审闭环 | 三席盲评评分卡、分歧仲裁、评审记账；支持 `--soft` 显式降级 |
-| 基准语料 | 17 道历史赛题 + 11 篇优秀论文节选，附评测器（用于验证流程，不判断模型对错） |
+| 基准与夹具 | 评测器 + 合成缺陷夹具（自检用）；真实赛题与获奖论文语料因版权不随仓库分发，获取方式见 `benchmarks/README.md` |
 
 ## 快速开始
 
@@ -31,14 +34,14 @@
 **安装**
 
 ```bash
-git clone https://github.com/jason121233/dsh-ultramath.git
-dsh plugin --profile web add ./dsh-ultramath
+git clone https://github.com/jason121233/math-modeling.git
+dsh plugin --profile web add ./math-modeling
 ```
 
 也可以让 DSH 直接从仓库安装：
 
 ```bash
-dsh plugin --profile web add git+https://github.com/jason121233/dsh-ultramath.git
+dsh plugin --profile web add git+https://github.com/jason121233/math-modeling.git
 ```
 
 安装后重启 DSH，**新建会话**，在预设选择器里选「数学建模」或某个单角色。技能会自动同步到 `~/.dsh/skills/ultramath/`（只读，不要手改）。
@@ -74,7 +77,7 @@ Phase 0 读题 → Phase 0.5 框架 →[门禁1]→ Phase 1 推导 → Phase 2 �
 ## 目录结构
 
 ```
-dsh-ultramath/
+math-modeling/
 ├─ SKILL.md              # 会话入口：路由、目录契约、门禁说明
 ├─ 模型库/               # 43 篇，按 SKILL.md 索引按需读取
 ├─ templates/            # 论文（中/英）、审稿评分卡
@@ -106,10 +109,12 @@ PROJECT_ROOT/
 - 预设在中途不能切换；换角色请新建会话或让主控派 subagent。
 - 图表中文字体需本机自备；脚本不随包分发字体。
 - 模型库整理自公开教材、论文与优秀作品，来源尽量标注；发现遗漏欢迎提 issue。
+- 论文模板中的 `cumcmthesis.cls` 等第三方组件版权归原作者，按其自身许可使用，本仓库许可不覆盖它们。
+- `benchmarks/` 不随仓库分发 APMCM 赛题、附件与获奖论文；这些材料的版权归组委会与参赛队，请自行从合法渠道获取并仅限个人研究。
 
 ## 参与贡献
 
-Issue / PR 都欢迎：新增模型库条目、补充示例、修脚本、改文档。提交前请跑：
+Issue / PR 都欢迎：新增模型库条目、补充示例、修脚本、改文档。提交 PR 即表示你同意贡献内容按本仓库的 PolyForm Noncommercial 1.0.0 许可发布。提交前请跑：
 
 ```bash
 npm install --no-audit --no-fund
@@ -117,10 +122,19 @@ npm test
 python -m unittest discover -s scripts/tests -v
 ```
 
+## 合规使用与免责声明
+
+- **仅限非商业用途。** 本仓库采用 PolyForm Noncommercial 1.0.0：个人学习、教学、科研、非营利组织内部使用均可；**任何商业用途（含付费服务、商用产品、商业竞赛培训等）需事先获得作者书面授权**。
+- **不得直接提交竞赛。** 生成的论文、代码、图表必须经过参赛者独立复核、补算、改写与完善；作者不对因直接提交、伪造数据或违反赛规产生的后果负责。
+- **遵守赛事规则。** 使用前请核对当届 APMCM / CUMCM / MCM 等赛事关于 AI 工具、原创性与引用规范的要求；需要声明时如实声明。
+- **第三方版权。** 赛题、附件、获奖论文、LaTeX 模板等第三方材料归各自权利人，本仓库不再分发受版权保护的赛题与论文语料。
+
 ## 许可
 
-MIT License。见 [LICENSE](LICENSE)。
+源码公开，非商业使用。完整条款见 [LICENSE](LICENSE)（PolyForm Noncommercial 1.0.0）。
+
+> 严格来说，禁止商用的许可证不属于 OSI 定义的"开源许可证"，更准确的说法是 **source-available（源码公开）**。如需商用，请先联系作者获取商业授权。
 
 ## English
 
-**dsh-ultramath** is a plugin for DeepSeek Harness (DSH) that turns a mathematical-modeling contest (APMCM / CUMCM / MCM) into a gated pipeline. Five role presets (lead, mathematician, engineer, writer, reviewer), 43 method notes, LaTeX paper templates and deterministic checks cover problem analysis, derivation, coding, independent verification, paper writing and blind review. Install with `dsh plugin --profile web add <repo>`, restart DSH and pick a preset in a new session. Python 3.10+ and `xelatex` are required for the gate scripts and PDF output. MIT licensed.
+**Mathematical Modeling (数学建模)** is a plugin for DeepSeek Harness (DSH) that turns a mathematical-modeling contest (APMCM / CUMCM / MCM) into a gated pipeline. Five role presets (lead, mathematician, engineer, writer, reviewer), 43 method notes, LaTeX paper templates and deterministic checks cover problem analysis, derivation, coding, independent verification, paper writing and blind review. Install with `dsh plugin --profile web add <repo>`, restart DSH and pick a preset in a new session. Python 3.10+ and `xelatex` are required for the gate scripts and PDF output. **Do not submit generated work directly to a contest** — outputs must be independently reviewed, recomputed and rewritten. Source-available under the PolyForm Noncommercial License 1.0.0; commercial use requires a separate license.

@@ -38,3 +38,8 @@ toolkit_demo_output/
 # 夹具 求解/ 例外会重新包含缓存目录；这里再排除
 benchmarks/**/求解/**/__pycache__/
 benchmarks/**/求解/**/*.pyc
+
+# 版权语料：APMCM 赛题、附件与获奖论文版权归组委会/参赛队，不随公开仓库分发
+benchmarks/apmcm/problems/
+benchmarks/apmcm/awards/
+benchmarks/apmcm/sources/

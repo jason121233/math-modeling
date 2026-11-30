@@ -5,11 +5,14 @@
 
 > 全部素材来自公开渠道，每个文件都能追到 `source_url` 与 sha256。**没有任何一道题、一篇论文、一个分数是编造的**；拿不到的写在 [`apmcm/MISSING.md`](apmcm/MISSING.md)。
 
+> [!IMPORTANT]
+> **本仓库不随源码分发真实赛题、附件与获奖论文。** APMCM 赛题与附件版权归组委会，获奖论文版权归参赛队与组委会；为避免二次分发，`benchmarks/apmcm/problems/`、`benchmarks/apmcm/awards/` 已从版本库移除并加入 `.gitignore`。需要本地评测时，请自行从官方或已获授权的渠道获取，放到对应路径，仅限个人研究使用，不得再分发或商用。仓库自带、可直接运行的是 `fixtures/` 下的合成样例。
+
 ```
 benchmarks/apmcm/
-├── problems/<year>/<A|B|C>.md    17 道题（含题目原文 frontmatter + 附件清单）
-│   └── data/                     题目自带附件（csv/xls/xlsx/bmp/pdf）
-├── awards/                       11 篇优秀论文 PDF + 同名 .meta.json
+├── problems/<year>/<A|B|C>.md    17 道题（本地自备，不入库；含 frontmatter + 附件清单）
+│   └── data/                     题目附件（本地自备，不入库）
+├── awards/                       11 篇优秀论文（本地自备，不入库）
 ├── rubric.json                   三席盲评的权重、四档锚点、判定规则
 ├── rubric-prompts/seat-{a,b,c}.md  三席评审用的纯文本 prompt
 ├── calibration.json              获奖论文的“参考分”（给 scripts/calibrate.py 用）
@@ -35,7 +38,7 @@ python scripts/fetch_apmcm_corpus.py --check
 python scripts/fetch_apmcm_corpus.py --include-remote --only problem_source_pdf
 ```
 
-三个脚本只用 Python 标准库；`requirements-bench.txt` 里的 pymupdf/Pillow/numpy 是“想重建语料或让图表门禁真正打分”时才要的可选项。**缺了不让评测器崩**：门禁返回 SKIP 时 bench 记 0 分（不记通过），报告里注明原因。
+三个脚本只用 Python 标准库；`requirements-bench.txt` 里的 pymupdf/Pillow/numpy 是“想重建语料或让图表门禁真正打分”时才要的可选项。`fetch_apmcm_corpus.py` 只应在你**有权获取**这些材料时使用，下载物仅限本地研究。**缺了不让评测器崩**：门禁返回 SKIP 时 bench 记 0 分（不记通过），报告里注明原因。
 
 ## 语料
 
