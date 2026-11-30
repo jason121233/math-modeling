@@ -1,10 +1,10 @@
 # dsh-ultramath 插件开发约定
 
-> 本文件是 dsh-ultramath 插件包自身的开发约定。领域资产（模型库 / 角色指令 / 论文模板 / 阈值）由作者的 UltraMath 私密工作区维护，本仓库是对外发布镜像。插件包本身完全自包含，用户安装使用无需访问任何外部仓库。
+> 本文件是 dsh-ultramath 插件包自身的开发约定。领域资产（模型库 / 角色指令 / 论文模板 / 阈值）由作者的「数学建模」私密工作区维护，本仓库是对外发布镜像。插件包本身完全自包含，用户安装使用无需访问任何外部仓库。
 
 ## 单一权威源（Single Source of Truth）
 
-- 领域资产的唯一权威源是作者的 UltraMath 私密工作区（不对外公开）。本仓库内的 `skills/模型库/`、`presets/*/{preset.yml,agent.cordis.yml}`、`templates/论文/`、`values/thresholds.json` 都是发布镜像。
+- 领域资产的唯一权威源是作者的「数学建模」私密工作区（不对外公开）。本仓库内的 `skills/模型库/`、`presets/*/{preset.yml,agent.cordis.yml}`、`templates/论文/`、`values/thresholds.json` 都是发布镜像。
 - 修改领域资产：先改内部工作区权威源，再同步进本仓库。禁止在本仓库直接改模型库正文、角色指令或阈值（会破坏单一权威源）。
 - 对外发布时，包内所有领域资产必须字节级一致、自包含可运行：模型库（篇数以 `skills/模型库/` 为准）、5 个预设、论文模板、审稿脚本与阈值全部随包分发。
 - 论文模板（`templates/论文/` 的 `.tex/.cls` 与 `merge_tex.py`，不含 fonts）与确定性审稿脚本（`scripts/check_*.py`、`scripts/review_loop/*`）随包分发。fonts 与 `figure_style.py` 不进包，由内部工作区维护；运行时字体走降级链。

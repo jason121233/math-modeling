@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.6 (2026-11-30)
+
+本版只改显示名：项目名 **UltraMath → 数学建模**。内部标识全部不变——包名 `dsh-ultramath`、插件与技能 id `ultramath`、安装路径 `~/.dsh/skills/ultramath`、预设 id `preset-ultramath*`、Gitee 仓库地址均沿用，升级不迁移目录、不破坏既有安装。
+
+### 变更
+- 五个预设显示名改为 `数学建模` / `数学建模 · 数学家` / `数学建模 · 工程师` / `数学建模 · 作家` / `数学建模 · 审稿人`。
+- 插件标题与描述（`locale/zh.json`、`locale/en.json`、`dsh.plugin.json`、`package.json`）、启动公告、README / AGENTS / SKILL / docs、图标 `aria-label` 同步改名。
+- `cordis.patch.yml` 由 `scripts/build-cordis-patch.mjs` 按新 `presets/*/preset.yml` 重新生成。
+- 无功能、门禁、模型库与论文模板变更；`values/thresholds.json` 只随版本号更新。
+
+### 回归基线
+- 全量 Python 单测 **382 项 OK**（0 failure / 0 error）；`npm test` **48 pass / 0 fail**；`npm run check` **58 项 OK / 0 FAIL / 0 SKIP**。
+- `verify_all 2026C` minimal-ok **13/13 PASS**；`gates paper/framework/derivation/verifier` **4/4 PASS**。
+
 ## 1.3.5 (2026-11-27)
 
 本版按《dsh-ultramath 1.3.3 修改清单》与《dsh-ultramath 1.3.3 替换与跨平台测试报告》修复 3 项“缺可选依赖时降级失败”缺陷；不改模型库、预设与五阶段流程。

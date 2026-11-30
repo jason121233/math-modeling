@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """审稿 Agent 校准工具（重测信度 + 区分度）。
 
-用途：测量 UltraMath 内部质量评分卡的审稿一致性和区分度。
+用途：测量数学建模工作流内部质量评分卡的审稿一致性和区分度。
 原理：
   - 重测信度：同一篇论文审两次 → 评分差 ≤5 分 → 一致性 ≥80%
   - 区分度：质量明显不同的论文，分数差 ≥15 分
@@ -202,7 +202,7 @@ def generate_review_prompt(paper_name: str, paper_text: str, output_dir: str) ->
 
     prompt = f"""## 校准审稿任务
 
-请用 UltraMath 四维度定性框架审稿以下论文。
+请用「数学建模」四维度定性框架审稿以下论文。
 
 **论文名称**: {paper_name}
 **已知信息**: 这是一篇历年 CUMCM 获奖论文（用于校准对比）。
@@ -397,7 +397,7 @@ def compare_results(
     lines = [
         "# 审稿 Agent 校准报告（重测信度版）",
         "",
-        "> 本报告测量的是 UltraMath 内部评分卡的**重测信度**和**区分度**，",
+        "> 本报告测量的是数学建模工作流内部评分卡的**重测信度**和**区分度**，",
         "> 不是\"预测准确率\"——我们不再假装能预测 CUMCM 评委。",
         "",
         f"**匹配论文数**: {len(matched)}/{len(reference_scores)}",
@@ -474,7 +474,7 @@ def compare_results(
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="UltraMath 审稿 Agent 校准工具（重测信度 + 区分度）",
+        description="「数学建模」审稿 Agent 校准工具（重测信度 + 区分度）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "示例:\n"

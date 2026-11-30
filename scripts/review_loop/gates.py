@@ -441,7 +441,7 @@ def exit_code_for_gate(payload: dict[str, Any]) -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="UltraMath 确定性阶段门禁（输出结构化 JSON）",
+        description="「数学建模」确定性阶段门禁（输出结构化 JSON）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "verifier 门: 报告须写明「分歧率：x%」；< passBelow PASS，passBelow~failAbove 须附仲裁，> failAbove FAIL。\n"

@@ -46,10 +46,10 @@ import {
 
 const SKILL_MD = `---
 name: ultramath
-description: UltraMath 数学建模竞赛工作流。
+description: 数学建模竞赛工作流。
 ---
 
-# UltraMath
+# 数学建模
 
 <SKILL_ROOT>/SKILL.md 只读；PROJECT_ROOT 可写，二者必须不同。
 模型库索引见 §3。
@@ -152,7 +152,7 @@ test("validateSkillMarkdown: 合法 SKILL.md 无问题", () => {
 });
 
 test("validateSkillMarkdown: 缺 frontmatter 报错，且仍检查正文契约", () => {
-  const problems = validateSkillMarkdown("# UltraMath\n\n没有 frontmatter\n");
+  const problems = validateSkillMarkdown("# 数学建模\n\n没有 frontmatter\n");
   assert.ok(problems.some((p) => p.includes("frontmatter")));
   assert.ok(problems.some((p) => p.includes("SKILL_ROOT")));
 });

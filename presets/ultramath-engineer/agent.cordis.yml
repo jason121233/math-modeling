@@ -1,5 +1,5 @@
 # extends: _common
-# UltraMath 工程师：把模型变成可运行代码，产出全部结果与图表，必须运行验证。
+# 数学建模 · 工程师：把模型变成可运行代码，产出全部结果与图表，必须运行验证。
 - id: persona
   name: '@deepseek-ai/dsh-persona'
   config:

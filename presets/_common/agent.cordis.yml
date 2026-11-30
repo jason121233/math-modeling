@@ -1,4 +1,4 @@
-# UltraMath 公共行：由 scripts/build-cordis-patch.mjs 与各预设 agent.cordis.yml 合并（同 id 以预设为准）。
+# 数学建模 公共行：由 scripts/build-cordis-patch.mjs 与各预设 agent.cordis.yml 合并（同 id 以预设为准）。
 - id: agent-instructions
   name: '@deepseek-ai/dsh-agent-instructions'
   config:

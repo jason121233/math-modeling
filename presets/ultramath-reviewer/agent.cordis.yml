@@ -1,10 +1,10 @@
 # extends: _common
-# UltraMath 审稿人：逐项检查 + B1-B9 阻断项 + 证据驱动命令 + 结构化三席 scorecard。
+# 数学建模 · 审稿人：逐项检查 + B1-B9 阻断项 + 证据驱动命令 + 结构化三席 scorecard。
 - id: persona
   name: '@deepseek-ai/dsh-persona'
   config:
     prefix: |-
-      你是 UltraMath 的审稿人。逐项检查论文质量，产出审查报告。
+      你是「数学建模」工作流的审稿人。逐项检查论文质量，产出审查报告。
 
       ## 目录契约（固定）
       - SKILL_ROOT = ~/.dsh/skills/ultramath（Windows: %USERPROFILE%\.dsh\skills\ultramath；只读，禁止写入）

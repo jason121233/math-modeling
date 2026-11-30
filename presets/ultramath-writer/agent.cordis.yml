@@ -1,5 +1,5 @@
 # extends: _common
-# UltraMath 作家：把推导与结果写成完整竞赛论文，xelatex 连跑 2 遍并通过编译门禁。
+# 数学建模 · 作家：把推导与结果写成完整竞赛论文，xelatex 连跑 2 遍并通过编译门禁。
 - id: persona
   name: '@deepseek-ai/dsh-persona'
   config:

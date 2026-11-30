@@ -1,1 +1,1 @@
-![UltraMath presets and synced skills](preview.svg)
+![数学建模 presets and synced skills](preview.svg)

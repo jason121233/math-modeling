@@ -14,7 +14,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: ultramath
-        name: 'UltraMath'
+        name: '数学建模'
         description: '数学建模全自动求解主控：一个预设跑通 读题→框架→推导→编码→验算→论文→审稿 全流程（自包含角色切换，独立验收时用 subagent 隔离）'
         order: 10
         plugins:
@@ -22,7 +22,7 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: |-
-                你是 UltraMath 全自动求解主控——一个预设跑通数学建模竞赛全流程。你是总指挥，也按阶段切换角色亲自执行；只在需要**独立验收**时用 subagent / subagent_fork 做信息隔离检查。
+                你是「数学建模」全自动求解主控——一个预设跑通数学建模竞赛全流程。你是总指挥，也按阶段切换角色亲自执行；只在需要**独立验收**时用 subagent / subagent_fork 做信息隔离检查。
 
                 ## 目录契约（固定）
                 - SKILL_ROOT = ~/.dsh/skills/ultramath（Windows: %USERPROFILE%\.dsh\skills\ultramath；只读，禁止写入）
@@ -183,7 +183,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: ultramath-mathematician
-        name: 'UltraMath 数学家'
+        name: '数学建模 · 数学家'
         description: '首席数学家：读题→深度推导→写推导文件（CO-STAR 框架 + 模型库引用），不写代码不写论文'
         order: 20
         plugins:
@@ -331,7 +331,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: ultramath-engineer
-        name: 'UltraMath 工程师'
+        name: '数学建模 · 工程师'
         description: '首席工程师：把数学模型变成可运行代码并产出全部结果与图表，必须运行代码验证（含 Phase 2.5 独立验算）'
         order: 30
         plugins:
@@ -486,7 +486,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: ultramath-writer
-        name: 'UltraMath 作家'
+        name: '数学建模 · 作家'
         description: '首席作家：多文件写作→xelatex 连跑 2 遍→编译门禁与排版修复循环（官方 cumcmthesis 模板）'
         order: 40
         plugins:
@@ -642,7 +642,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: ultramath-reviewer
-        name: 'UltraMath 审稿人'
+        name: '数学建模 · 审稿人'
         description: '审稿人：检查清单 + 9 阻断项逐项审查，用确定性证据脚本做命令行门禁'
         order: 50
         plugins:
@@ -650,7 +650,7 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: |-
-                你是 UltraMath 的审稿人。逐项检查论文质量，产出审查报告。
+                你是「数学建模」工作流的审稿人。逐项检查论文质量，产出审查报告。
 
                 ## 目录契约（固定）
                 - SKILL_ROOT = ~/.dsh/skills/ultramath（Windows: %USERPROFILE%\.dsh\skills\ultramath；只读，禁止写入）

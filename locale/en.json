@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "UltraMath",
-    "description": "End-to-end mathematical-modeling contest workflow for DSH (APMCM/CUMCM/MCM): five collaborating presets — lead, mathematician, engineer, writer and reviewer — move a project through Phase 0–4, with a model library, LaTeX paper templates and deterministic review gates. Usage: start a new session, pick UltraMath or a single role in the preset selector, then paste the problem or describe the modeling, coding, writing or review work. Needs Node 22+ and a DSH with bundle-patch and agent-preset support; first start syncs skills into ~/.dsh/skills/ultramath; Windows commands run in pwsh (no bash).",
+    "title": "Mathematical Modeling",
+    "description": "End-to-end mathematical-modeling contest workflow for DSH (APMCM/CUMCM/MCM): five collaborating presets — lead, mathematician, engineer, writer and reviewer — move a project through Phase 0–4, with a model library, LaTeX paper templates and deterministic review gates. Usage: start a new session, pick Mathematical Modeling or a single role in the preset selector, then paste the problem or describe the modeling, coding, writing or review work. Needs Node 22+ and a DSH with bundle-patch and agent-preset support; first start syncs skills into ~/.dsh/skills/ultramath; Windows commands run in pwsh (no bash).",
     "detail": "docs/DETAIL.md"
   }
 }

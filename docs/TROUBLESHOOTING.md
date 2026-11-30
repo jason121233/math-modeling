@@ -2,7 +2,7 @@
 
 按"现象 → 先查什么 → 修复 → 验证"组织。命令默认在 Windows PowerShell（`pwsh`）下执行；Linux/macOS 把 `Select-String` 换成 `grep`、路径换成 `~/.dsh/...`。
 
-## 1. 预设选择器里看不到 UltraMath
+## 1. 预设选择器里看不到数学建模
 
 **现象**：安装成功，新建会话只看到标准预设。
 
@@ -159,7 +159,7 @@ node scripts/check-host-contract.mjs --host C:\path\to\dsh\node_modules
 
 ## 11. 预设能选，但创建会话时报插件 schema 错误
 
-**现象**：选择 UltraMath 后创建会话失败，或回退到标准模式。
+**现象**：选择数学建模后创建会话失败，或回退到标准模式。
 
 **原因**：宿主升级后某个子插件的 `Config` 新增必填字段（历史案例：`@deepseek-ai/dsh-tool-fs-search` 的 `sampleOverCapGlobResults` 由可选变必填），5 个预设共用该行，全部失败。
 

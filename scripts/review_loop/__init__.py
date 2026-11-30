@@ -1,4 +1,4 @@
-"""UltraMath V13 — 评审闭环(Review Loop)确定性内核（随包，位于 scripts/review_loop/）。
+"""数学建模 V13 — 评审闭环(Review Loop)确定性内核（随包，位于 scripts/review_loop/）。
 
 多轮"评审→修复→收敛"循环中与运行时无关的部分：公共工具、状态账本、证据执行、
 裁决、验证门、三席盲评、循环控制。LLM 侧编排由 presets/ultramath 与

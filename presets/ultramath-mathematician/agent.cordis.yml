@@ -1,5 +1,5 @@
 # extends: _common
-# UltraMath 数学家：读题、建模、完整推导；不写代码、不写论文。
+# 数学建模 · 数学家：读题、建模、完整推导；不写代码、不写论文。
 - id: persona
   name: '@deepseek-ai/dsh-persona'
   config:
