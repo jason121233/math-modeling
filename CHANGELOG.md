@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.7 (2026-11-30)
+
+对外发布准备：README 重写为面向使用者的说明（定位、功能、安装、工作流、限制），仓库地址改到 GitHub，`AGENTS.md` 去掉内部工作区表述。无功能变更。
+
+- 版本载体同步到 1.3.7；`cordis.patch.yml` 重新生成。
+- 回归：`npm run check` 58/58、`npm test` 48/48、Python 382 OK、`verify_all 2026C` 13/13。
+
 ## 1.3.6 (2026-11-30)
 
 本版只改显示名：项目名 **UltraMath → 数学建模**。内部标识全部不变——包名 `dsh-ultramath`、插件与技能 id `ultramath`、安装路径 `~/.dsh/skills/ultramath`、预设 id `preset-ultramath*`、Gitee 仓库地址均沿用，升级不迁移目录、不破坏既有安装。
